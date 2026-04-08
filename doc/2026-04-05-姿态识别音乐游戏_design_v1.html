@@ -1,0 +1,1490 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AIRBEAT · 技术设计文档 TDD v1.0</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@300;400;500;600&family=IBM+Plex+Sans+Condensed:wght@700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg:       #050709;
+  --s1:       #0a0e14;
+  --s2:       #0f1520;
+  --s3:       #161e2e;
+  --border:   rgba(99,135,180,0.12);
+  --border2:  rgba(99,135,180,0.22);
+
+  --cyan:   #41d0f5;
+  --green:  #3ddc97;
+  --amber:  #f5c542;
+  --red:    #f56b6b;
+  --blue:   #5b8df6;
+  --purple: #b07ef8;
+  --pink:   #f06292;
+
+  --text:   #cdd6e8;
+  --dim:    #5a6f8a;
+  --mute:   #2a3548;
+
+  --fh: 'IBM Plex Sans Condensed', sans-serif;
+  --fb: 'IBM Plex Sans', sans-serif;
+  --fm: 'IBM Plex Mono', monospace;
+}
+
+* { box-sizing:border-box; margin:0; padding:0; }
+html { scroll-behavior:smooth; }
+
+body {
+  font-family:var(--fb);
+  background:var(--bg);
+  color:var(--text);
+  font-size:14px;
+  line-height:1.75;
+}
+
+::-webkit-scrollbar { width:3px; height:3px; }
+::-webkit-scrollbar-thumb { background:var(--cyan); border-radius:2px; }
+
+/* ── LAYOUT ─────────────────────────────────────────────────── */
+.shell {
+  display:grid;
+  grid-template-columns:240px 1fr;
+  min-height:100vh;
+}
+
+/* ── SIDEBAR ─────────────────────────────────────────────────── */
+aside {
+  position:fixed; top:0; left:0; bottom:0; width:240px;
+  background:var(--s1);
+  border-right:1px solid var(--border);
+  overflow-y:auto; z-index:50;
+  display:flex; flex-direction:column;
+}
+.aside-logo {
+  padding:20px 20px 16px;
+  border-bottom:1px solid var(--border);
+  font-family:var(--fm); font-size:13px; font-weight:600;
+  letter-spacing:.06em;
+}
+.aside-logo .ab { color:var(--cyan); }
+.aside-logo .tdd { color:var(--dim); font-size:10px; display:block; margin-top:2px; letter-spacing:.12em; }
+
+.aside-section { padding:14px 0 4px; }
+.aside-section-label {
+  padding:0 20px 6px;
+  font-family:var(--fm); font-size:9px; font-weight:600;
+  letter-spacing:.2em; text-transform:uppercase; color:var(--mute);
+}
+.aside-link {
+  display:flex; align-items:center; gap:8px;
+  padding:6px 20px; text-decoration:none; color:var(--dim);
+  font-size:12px; font-weight:400; letter-spacing:.01em;
+  transition:.12s; border-left:2px solid transparent;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.aside-link:hover { color:var(--text); background:rgba(65,208,245,.04); }
+.aside-link.active { color:var(--cyan); border-left-color:var(--cyan); background:rgba(65,208,245,.06); }
+.aside-link .num { color:var(--mute); font-family:var(--fm); font-size:10px; width:18px; flex-shrink:0; }
+.aside-sub {
+  padding:4px 20px 4px 46px; font-size:11px; color:var(--mute);
+  text-decoration:none; display:block; transition:.12s;
+}
+.aside-sub:hover { color:var(--dim); }
+.aside-footer {
+  margin-top:auto; padding:16px 20px;
+  border-top:1px solid var(--border);
+  font-family:var(--fm); font-size:10px; color:var(--mute); line-height:1.6;
+}
+
+/* ── MAIN ─────────────────────────────────────────────────── */
+main {
+  margin-left:240px;
+  padding:0;
+  width:960px;
+}
+
+/* ── SECTION ─────────────────────────────────────────────── */
+.doc-section {
+  padding:56px 64px 64px;
+  border-bottom:1px solid var(--border);
+  max-width:960px;
+  width:100%;
+}
+.doc-section:last-child { border-bottom:none; }
+
+.sec-id {
+  font-family:var(--fm); font-size:10px; color:var(--mute);
+  letter-spacing:.2em; text-transform:uppercase; margin-bottom:8px;
+  display:flex; align-items:center; gap:6px;
+}
+.sec-id::before { content:''; width:20px; height:1px; background:var(--cyan); }
+
+h1 {
+  font-family:var(--fh); font-size:48px; font-weight:800;
+  line-height:1; letter-spacing:-.015em; margin-bottom:20px; color:var(--text);
+}
+h1 em { color:var(--cyan); font-style:normal; }
+h2 {
+  font-family:var(--fh); font-size:32px; font-weight:800;
+  line-height:1.05; letter-spacing:-.01em; margin-bottom:28px; color:var(--text);
+}
+h3 {
+  font-family:var(--fh); font-size:19px; font-weight:700;
+  margin-bottom:14px; margin-top:32px; color:var(--text);
+  display:flex; align-items:center; gap:10px;
+}
+h3:first-child { margin-top:0; }
+h4 {
+  font-family:var(--fm); font-size:12px; font-weight:600;
+  color:var(--cyan); text-transform:uppercase; letter-spacing:.1em;
+  margin-bottom:10px; margin-top:24px;
+}
+h4:first-child { margin-top:0; }
+
+p { color:var(--dim); line-height:1.8; margin-bottom:14px; }
+p:last-child { margin-bottom:0; }
+p strong { color:var(--text); font-weight:500; }
+p code { font-family:var(--fm); font-size:12px; background:var(--s3); padding:1px 5px; border-radius:3px; color:var(--cyan); }
+
+/* ── CODE BLOCKS ─────────────────────────────────────────── */
+pre {
+  background:var(--s1); border:1px solid var(--border);
+  border-radius:10px; overflow-x:auto; margin:16px 0;
+  position:relative;
+}
+.pre-header {
+  display:flex; align-items:center; justify-content:space-between;
+  padding:8px 16px; border-bottom:1px solid var(--border);
+  font-family:var(--fm); font-size:10px;
+}
+.pre-lang { color:var(--cyan); letter-spacing:.08em; text-transform:uppercase; }
+.pre-file { color:var(--mute); }
+pre code {
+  display:block; padding:18px 20px;
+  font-family:var(--fm); font-size:12px; line-height:1.8;
+  color:var(--text);
+}
+.kw   { color:var(--purple); }
+.ty   { color:var(--cyan); }
+.fn   { color:var(--blue); }
+.str  { color:var(--green); }
+.num  { color:var(--amber); }
+.cm   { color:var(--mute); font-style:italic; }
+.dec  { color:var(--pink); }
+.op   { color:var(--dim); }
+
+/* ── INLINE SCHEMA / TYPE SPEC ─────────────────────────── */
+.schema {
+  background:var(--s1); border:1px solid var(--border);
+  border-radius:10px; overflow:hidden; margin:16px 0;
+}
+.schema-header {
+  padding:8px 16px; border-bottom:1px solid var(--border);
+  font-family:var(--fm); font-size:10px; color:var(--amber);
+  letter-spacing:.1em; text-transform:uppercase;
+  display:flex; gap:10px; align-items:center;
+}
+.schema table {
+  width:100%; border-collapse:collapse;
+  font-family:var(--fm); font-size:12px;
+}
+.schema table th {
+  padding:8px 16px; text-align:left;
+  font-size:10px; color:var(--mute); font-weight:500;
+  letter-spacing:.1em; text-transform:uppercase;
+  border-bottom:1px solid var(--border);
+}
+.schema table td {
+  padding:9px 16px; border-bottom:1px solid rgba(99,135,180,0.07);
+  vertical-align:top;
+}
+.schema table tr:last-child td { border-bottom:none; }
+.field-name { color:var(--cyan); }
+.field-type { color:var(--purple); }
+.field-required { color:var(--red); font-size:10px; }
+.field-optional { color:var(--mute); font-size:10px; }
+.field-desc { color:var(--dim); font-size:11px; line-height:1.5; }
+.field-range { color:var(--amber); font-size:11px; }
+
+/* ── GRID LAYOUTS ─────────────────────────────────────── */
+.g2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:16px 0; }
+.g3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:14px; margin:16px 0; }
+.g4 { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:16px 0; }
+
+/* ── CARDS ─────────────────────────────────────────────── */
+.card {
+  background:var(--s2); border:1px solid var(--border);
+  border-radius:10px; padding:18px 20px;
+}
+.card h4 { margin-top:0; }
+.card ul { list-style:none; }
+.card ul li {
+  padding:5px 0; border-bottom:1px solid var(--mute);
+  color:var(--dim); font-size:12px; display:flex; gap:8px;
+}
+.card ul li:last-child { border-bottom:none; }
+.card ul li::before { content:'→'; color:var(--cyan); font-family:var(--fm); flex-shrink:0; font-size:11px; }
+.card ul li span { color:var(--text); font-weight:500; font-family:var(--fm); font-size:11px; }
+
+/* ── CALLOUT ─────────────────────────────────────────── */
+.callout {
+  border-left:2px solid; border-radius:0 8px 8px 0;
+  padding:14px 18px; margin:18px 0; font-size:13px; line-height:1.7;
+}
+.callout.cyan   { border-color:var(--cyan);   background:rgba(65,208,245,.05); }
+.callout.amber  { border-color:var(--amber);  background:rgba(245,197,66,.05); }
+.callout.red    { border-color:var(--red);    background:rgba(245,107,107,.05); }
+.callout.green  { border-color:var(--green);  background:rgba(61,220,151,.05); }
+.callout strong { font-weight:600; }
+.callout.cyan  strong { color:var(--cyan); }
+.callout.amber strong { color:var(--amber); }
+.callout.red   strong { color:var(--red); }
+.callout.green strong { color:var(--green); }
+
+/* ── ARCH DIAGRAM (SVG-in-HTML) ─────────────────────── */
+.arch-box {
+  background:var(--s1); border:1px solid var(--border);
+  border-radius:10px; padding:24px; margin:16px 0;
+  overflow-x:auto;
+}
+
+/* ── STATE MACHINE ─────────────────────────────────── */
+.state-row {
+  display:flex; align-items:center; gap:0; margin:16px 0; flex-wrap:wrap;
+}
+.state {
+  padding:8px 16px; border-radius:6px; font-family:var(--fm); font-size:12px;
+  border:1px solid;
+}
+.state.idle    { border-color:var(--mute);   color:var(--dim); }
+.state.armed   { border-color:var(--amber);  color:var(--amber); background:rgba(245,197,66,.07); }
+.state.predict { border-color:var(--blue);   color:var(--blue);  background:rgba(91,141,246,.07); }
+.state.trigger { border-color:var(--green);  color:var(--green); background:rgba(61,220,151,.07); }
+.state.cool    { border-color:var(--purple); color:var(--purple);background:rgba(176,126,248,.07); }
+.state-arrow {
+  padding:0 8px; color:var(--dim); font-family:var(--fm); font-size:11px;
+  display:flex; flex-direction:column; align-items:center; gap:1px;
+}
+.state-arrow span { color:var(--mute); font-size:10px; }
+
+/* ── DEVIATION TABLE ─────────────────────────────── */
+.dev-table { width:100%; border-collapse:collapse; font-size:12px; margin:16px 0; }
+.dev-table th {
+  font-family:var(--fm); font-size:9px; font-weight:600;
+  letter-spacing:.14em; text-transform:uppercase; color:var(--mute);
+  padding:8px 12px; border-bottom:1px solid var(--border); text-align:left;
+}
+.dev-table td { padding:10px 12px; border-bottom:1px solid rgba(99,135,180,.07); }
+.dev-table tr:last-child td { border-bottom:none; }
+.dev-table td:first-child { font-family:var(--fm); font-size:11px; }
+.dev-table code { font-family:var(--fm); font-size:11px; color:var(--green); }
+
+/* ── LATENCY BUDGET ─────────────────────────────── */
+.lat-stack { margin:16px 0; }
+.lat-row { display:flex; align-items:center; gap:12px; margin-bottom:8px; }
+.lat-label { font-family:var(--fm); font-size:11px; color:var(--dim); width:180px; flex-shrink:0; }
+.lat-bar-wrap { flex:1; height:22px; background:var(--s3); border-radius:3px; overflow:hidden; }
+.lat-fill { height:100%; display:flex; align-items:center; padding:0 10px; font-family:var(--fm); font-size:10px; color:#000; font-weight:600; border-radius:3px; }
+.lat-val { font-family:var(--fm); font-size:11px; color:var(--amber); width:50px; text-align:right; }
+
+/* ── WIRE PROTOCOL ──────────────────────────────── */
+.proto-msg {
+  background:var(--s2); border:1px solid var(--border); border-radius:8px;
+  padding:0; margin-bottom:10px; overflow:hidden;
+}
+.proto-msg-header {
+  padding:8px 14px; background:var(--s3);
+  display:flex; gap:10px; align-items:center;
+  font-family:var(--fm); font-size:11px; border-bottom:1px solid var(--border);
+}
+.msg-type { padding:2px 8px; border-radius:3px; font-size:10px; font-weight:600; }
+.msg-c2s { background:rgba(65,208,245,.15); color:var(--cyan); }
+.msg-s2c { background:rgba(61,220,151,.15); color:var(--green); }
+.msg-name { color:var(--text); }
+.msg-freq { color:var(--mute); font-size:10px; margin-left:auto; }
+.proto-msg-body { padding:10px 14px; font-family:var(--fm); font-size:11px; line-height:1.9; color:var(--dim); }
+
+/* ── MODULE HEADER BADGE ────────────────────────── */
+.mod-badge {
+  display:inline-flex; align-items:center; gap:6px;
+  background:var(--s3); border:1px solid var(--border2);
+  border-radius:6px; padding:5px 12px;
+  font-family:var(--fm); font-size:10px; color:var(--dim);
+  margin-bottom:16px; letter-spacing:.06em;
+}
+.mod-badge em { color:var(--cyan); font-style:normal; font-weight:600; }
+.mod-badge b  { color:var(--amber); font-weight:600; }
+
+/* ── HERO ───────────────────────────────────────── */
+#hero { background:var(--s1); }
+.hero-meta {
+  display:flex; flex-wrap:wrap; gap:24px; margin-top:24px; padding-top:24px;
+  border-top:1px solid var(--border);
+}
+.meta-item { font-family:var(--fm); font-size:11px; }
+.meta-label { color:var(--mute); display:block; margin-bottom:2px; letter-spacing:.08em; }
+.meta-val { color:var(--cyan); }
+
+/* ── ARCH SVG ───────────────────────────────────── */
+.arch-svg { width:100%; height:auto; }
+
+@media(max-width:900px){
+  .shell { grid-template-columns:1fr; }
+  aside { display:none; }
+  main { margin-left:0; }
+  .doc-section { padding:36px 20px; }
+  h1 { font-size:32px; }
+  h2 { font-size:24px; }
+  .g2,.g3,.g4 { grid-template-columns:1fr; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+
+<!-- ── SIDEBAR ──────────────────────────────────────── -->
+<aside>
+  <div class="aside-logo">
+    <span class="ab">AIRBEAT</span>
+    <span class="tdd">TECH DESIGN DOC · TDD v1.0</span>
+  </div>
+
+  <div class="aside-section">
+    <div class="aside-section-label">Overview</div>
+    <a class="aside-link active" href="#hero"><span class="num">00</span>封面 & 约定</a>
+    <a class="aside-link" href="#arch"><span class="num">01</span>系统架构总览</a>
+  </div>
+
+  <div class="aside-section">
+    <div class="aside-section-label">数据层</div>
+    <a class="aside-link" href="#pose"><span class="num">02</span>姿态检测管线</a>
+    <a class="aside-link" href="#coords"><span class="num">03</span>归一化坐标系</a>
+    <a class="aside-link" href="#zones"><span class="num">04</span>区域映射系统</a>
+  </div>
+
+  <div class="aside-section">
+    <div class="aside-section-label">判定层</div>
+    <a class="aside-link" href="#trigger"><span class="num">05</span>触发引擎</a>
+    <a class="aside-link" href="#latency"><span class="num">06</span>延迟校准系统</a>
+    <a class="aside-link" href="#script-rt"><span class="num">07</span>脚本运行时</a>
+  </div>
+
+  <div class="aside-section">
+    <div class="aside-section-label">音频层</div>
+    <a class="aside-link" href="#audio"><span class="num">08</span>音频引擎</a>
+    <a class="aside-link" href="#quality"><span class="num">09</span>音质调制引擎</a>
+  </div>
+
+  <div class="aside-section">
+    <div class="aside-section-label">网络层</div>
+    <a class="aside-link" href="#multiplayer"><span class="num">10</span>多人协议</a>
+  </div>
+
+  <div class="aside-section">
+    <div class="aside-section-label">数据格式</div>
+    <a class="aside-link" href="#motion-script"><span class="num">11</span>动作脚本格式</a>
+    <a class="aside-link" href="#data-models"><span class="num">12</span>核心数据模型</a>
+  </div>
+
+  <div class="aside-footer">
+    依赖: MediaPipe · sounddevice<br>
+    WebRTC · WebSocket · Canvas<br>
+    Runtime: Python 3.11+ / Browser
+  </div>
+</aside>
+
+<!-- ── MAIN ─────────────────────────────────────────── -->
+<main>
+
+<!-- 00 HERO ─────────────────────────────────────────── -->
+<section class="doc-section" id="hero">
+  <div class="sec-id">TDD · v1.0 · 2026</div>
+  <h1>AIRBEAT<br><em>技术设计文档</em></h1>
+  <p>本文档从工程实现角度描述 AIRBEAT 核心系统的技术设计，覆盖姿态检测到音频输出的完整数据流，以及多人协议、动作脚本格式等开发者需要的所有接口约定。文档假设读者已了解 GDD v2.0 中的产品设计决策。</p>
+
+  <div class="hero-meta">
+    <div class="meta-item"><span class="meta-label">主技术栈</span><span class="meta-val">Python 3.11 + Web (TS)</span></div>
+    <div class="meta-item"><span class="meta-label">姿态识别</span><span class="meta-val">MediaPipe Pose 0.10+</span></div>
+    <div class="meta-item"><span class="meta-label">目标触发延迟</span><span class="meta-val">≤ 28ms P95</span></div>
+    <div class="meta-item"><span class="meta-label">目标音频缓冲</span><span class="meta-val">128 samples @ 44100Hz</span></div>
+    <div class="meta-item"><span class="meta-label">目标帧率</span><span class="meta-val">60fps 摄像头 / 渲染</span></div>
+    <div class="meta-item"><span class="meta-label">多人</span><span class="meta-val">WebSocket + WebRTC (预留)</span></div>
+  </div>
+
+  <h3>文档约定</h3>
+  <div class="g3">
+    <div class="card">
+      <h4>坐标约定</h4>
+      <ul>
+        <li><span>原点</span> 髋关节中点 (mid_hip)</li>
+        <li><span>+Y</span> 向上（屏幕方向相反）</li>
+        <li><span>+X</span> 向右（镜像后用户视角）</li>
+        <li><span>单位</span> 躯干长度 = 1.0</li>
+        <li><span>Z轴</span> 仅用于深度辅助，不参与主判定</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>时间约定</h4>
+      <ul>
+        <li><span>时钟</span> monotonic_ns()，纳秒精度</li>
+        <li><span>帧时间戳</span> 摄像头硬件时戳优先</li>
+        <li><span>速度单位</span> 归一化坐标 / 秒</li>
+        <li><span>窗口</span> ±ms，脚本中为半宽</li>
+        <li><span>冷却时间</span> 均以毫秒为单位</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>命名约定</h4>
+      <ul>
+        <li><span>LM_*</span> MediaPipe 关键点索引常量</li>
+        <li><span>norm_*</span> 归一化坐标变量</li>
+        <li><span>vel_*</span> 速度变量</li>
+        <li><span>acc_*</span> 加速度变量</li>
+        <li><span>ms_</span> 动作脚本相关对象前缀</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 01 ARCH ──────────────────────────────────────────── -->
+<section class="doc-section" id="arch">
+  <div class="sec-id">01</div>
+  <h2>系统架构总览</h2>
+
+  <p>AIRBEAT 的核心数据流是单向的：<strong>摄像头帧 → 关键点 → 归一化坐标 → 区域判定 → 触发事件 → 动作脚本匹配 → 音频调制 → 扬声器</strong>。每个阶段有明确的输入/输出类型和性能预算。</p>
+
+  <div class="arch-box">
+    <svg class="arch-svg" viewBox="0 0 820 420" xmlns="http://www.w3.org/2000/svg" style="max-height:420px;">
+      <defs>
+        <marker id="arr" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0,8 3,0 6" fill="#41d0f5" opacity=".6"/>
+        </marker>
+        <marker id="arr2" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0,8 3,0 6" fill="#3ddc97" opacity=".6"/>
+        </marker>
+        <marker id="arr3" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+          <polygon points="0 0,8 3,0 6" fill="#5b8df6" opacity=".6"/>
+        </marker>
+      </defs>
+
+      <!-- LAYER LABELS -->
+      <text x="10" y="52"  fill="#2a3548" font-family="IBM Plex Mono" font-size="9" letter-spacing="2">INPUT</text>
+      <text x="10" y="142" fill="#2a3548" font-family="IBM Plex Mono" font-size="9" letter-spacing="2">DETECTION</text>
+      <text x="10" y="232" fill="#2a3548" font-family="IBM Plex Mono" font-size="9" letter-spacing="2">JUDGMENT</text>
+      <text x="10" y="322" fill="#2a3548" font-family="IBM Plex Mono" font-size="9" letter-spacing="2">AUDIO</text>
+      <text x="10" y="397" fill="#2a3548" font-family="IBM Plex Mono" font-size="9" letter-spacing="2">OUTPUT</text>
+
+      <!-- LAYER LINES -->
+      <line x1="70" y1="60"  x2="810" y2="60"  stroke="#0f1520" stroke-width="1"/>
+      <line x1="70" y1="155" x2="810" y2="155" stroke="#0f1520" stroke-width="1"/>
+      <line x1="70" y1="248" x2="810" y2="248" stroke="#0f1520" stroke-width="1"/>
+      <line x1="70" y1="338" x2="810" y2="338" stroke="#0f1520" stroke-width="1"/>
+
+      <!-- ROW 1: INPUT -->
+      <rect x="80"  y="20" width="130" height="36" rx="5" fill="#0f1520" stroke="#2a3548" stroke-width="1"/>
+      <text x="145" y="43" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Camera (60fps)</text>
+
+      <rect x="260" y="20" width="130" height="36" rx="5" fill="#0f1520" stroke="#2a3548" stroke-width="1"/>
+      <text x="325" y="43" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Motion Script</text>
+
+      <rect x="440" y="20" width="130" height="36" rx="5" fill="#0f1520" stroke="#2a3548" stroke-width="1"/>
+      <text x="505" y="43" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Sample Bank</text>
+
+      <rect x="620" y="20" width="130" height="36" rx="5" fill="#0f1520" stroke="#2a3548" stroke-width="1"/>
+      <text x="685" y="43" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Network Frames</text>
+
+      <!-- ROW 2: DETECTION -->
+      <rect x="80"  y="110" width="130" height="42" rx="5" fill="#161e2e" stroke="#41d0f5" stroke-width="1"/>
+      <text x="145" y="128" fill="#41d0f5" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">MediaPipe</text>
+      <text x="145" y="143" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="9"  text-anchor="middle">Pose Detector</text>
+
+      <rect x="260" y="110" width="130" height="42" rx="5" fill="#161e2e" stroke="#41d0f5" stroke-width="1"/>
+      <text x="325" y="128" fill="#41d0f5" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Coord Normalizer</text>
+      <text x="325" y="143" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="9"  text-anchor="middle">trunk-relative</text>
+
+      <rect x="440" y="110" width="130" height="42" rx="5" fill="#161e2e" stroke="#41d0f5" stroke-width="1"/>
+      <text x="505" y="128" fill="#41d0f5" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Velocity Buffer</text>
+      <text x="505" y="143" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="9"  text-anchor="middle">6-frame rolling</text>
+
+      <rect x="620" y="110" width="130" height="42" rx="5" fill="#161e2e" stroke="#41d0f5" stroke-width="1"/>
+      <text x="685" y="128" fill="#41d0f5" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Zone Resolver</text>
+      <text x="685" y="143" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="9"  text-anchor="middle">per-instrument</text>
+
+      <!-- ROW 3: JUDGMENT -->
+      <rect x="80"  y="200" width="130" height="42" rx="5" fill="#161e2e" stroke="#f5c542" stroke-width="1"/>
+      <text x="145" y="218" fill="#f5c542" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Trigger Engine</text>
+      <text x="145" y="233" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="9"  text-anchor="middle">per-limb FSM</text>
+
+      <rect x="260" y="200" width="130" height="42" rx="5" fill="#161e2e" stroke="#f5c542" stroke-width="1"/>
+      <text x="325" y="218" fill="#f5c542" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Script Runtime</text>
+      <text x="325" y="233" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="9"  text-anchor="middle">event matcher</text>
+
+      <rect x="440" y="200" width="130" height="42" rx="5" fill="#161e2e" stroke="#f5c542" stroke-width="1"/>
+      <text x="505" y="218" fill="#f5c542" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Deviation Scorer</text>
+      <text x="505" y="233" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="9"  text-anchor="middle">time + space</text>
+
+      <rect x="620" y="200" width="130" height="42" rx="5" fill="#161e2e" stroke="#f5c542" stroke-width="1"/>
+      <text x="685" y="218" fill="#f5c542" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Latency Calibrator</text>
+      <text x="685" y="233" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="9"  text-anchor="middle">per-session</text>
+
+      <!-- ROW 4: AUDIO -->
+      <rect x="80"  y="288" width="130" height="42" rx="5" fill="#161e2e" stroke="#3ddc97" stroke-width="1"/>
+      <text x="145" y="306" fill="#3ddc97" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Sample Scheduler</text>
+      <text x="145" y="321" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="9"  text-anchor="middle">velocity layers</text>
+
+      <rect x="260" y="288" width="130" height="42" rx="5" fill="#161e2e" stroke="#3ddc97" stroke-width="1"/>
+      <text x="325" y="306" fill="#3ddc97" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Quality Modulator</text>
+      <text x="325" y="321" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="9"  text-anchor="middle">DSP params</text>
+
+      <rect x="440" y="288" width="200" height="42" rx="5" fill="#161e2e" stroke="#3ddc97" stroke-width="1"/>
+      <text x="540" y="306" fill="#3ddc97" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">sounddevice / AudioWorklet</text>
+      <text x="540" y="321" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="9"  text-anchor="middle">buffer=128 · ASIO/CoreAudio</text>
+
+      <!-- ROW 5: OUTPUT -->
+      <rect x="80"  y="358" width="130" height="36" rx="5" fill="#0f1520" stroke="#2a3548" stroke-width="1"/>
+      <text x="145" y="381" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Canvas Renderer</text>
+
+      <rect x="260" y="358" width="130" height="36" rx="5" fill="#0f1520" stroke="#2a3548" stroke-width="1"/>
+      <text x="325" y="381" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">Speaker Output</text>
+
+      <rect x="440" y="358" width="130" height="36" rx="5" fill="#0f1520" stroke="#2a3548" stroke-width="1"/>
+      <text x="505" y="381" fill="#5a6f8a" font-family="IBM Plex Mono" font-size="11" text-anchor="middle">WebSocket Out</text>
+
+      <!-- ARROWS down col1 -->
+      <line x1="145" y1="56"  x2="145" y2="108" stroke="#41d0f5" stroke-width="1" opacity=".4" marker-end="url(#arr)"/>
+      <line x1="145" y1="152" x2="145" y2="198" stroke="#41d0f5" stroke-width="1" opacity=".4" marker-end="url(#arr)"/>
+      <line x1="145" y1="242" x2="145" y2="286" stroke="#3ddc97" stroke-width="1" opacity=".4" marker-end="url(#arr2)"/>
+      <line x1="145" y1="330" x2="145" y2="356" stroke="#3ddc97" stroke-width="1" opacity=".4" marker-end="url(#arr2)"/>
+
+      <!-- ARROWS horizontal in detection row -->
+      <line x1="210" y1="131" x2="258" y2="131" stroke="#41d0f5" stroke-width="1" opacity=".4" marker-end="url(#arr)"/>
+      <line x1="390" y1="131" x2="438" y2="131" stroke="#41d0f5" stroke-width="1" opacity=".4" marker-end="url(#arr)"/>
+      <line x1="570" y1="131" x2="618" y2="131" stroke="#41d0f5" stroke-width="1" opacity=".4" marker-end="url(#arr)"/>
+
+      <!-- ARROW detection → judgment -->
+      <line x1="685" y1="152" x2="505" y2="198" stroke="#f5c542" stroke-width="1" opacity=".3" marker-end="url(#arr)"/>
+      <line x1="505" y1="152" x2="325" y2="198" stroke="#f5c542" stroke-width="1" opacity=".3" marker-end="url(#arr)"/>
+
+      <!-- ARROWS horizontal in judgment row -->
+      <line x1="210" y1="221" x2="258" y2="221" stroke="#f5c542" stroke-width="1" opacity=".4" marker-end="url(#arr)"/>
+      <line x1="390" y1="221" x2="438" y2="221" stroke="#f5c542" stroke-width="1" opacity=".4" marker-end="url(#arr)"/>
+
+      <!-- ARROWS judgment → audio -->
+      <line x1="325" y1="242" x2="325" y2="286" stroke="#3ddc97" stroke-width="1" opacity=".4" marker-end="url(#arr2)"/>
+      <line x1="505" y1="242" x2="325" y2="286" stroke="#3ddc97" stroke-width="1" opacity=".3" marker-end="url(#arr2)"/>
+
+      <!-- Script → Runtime arrow -->
+      <line x1="325" y1="56"  x2="325" y2="198" stroke="#5b8df6" stroke-width="1" opacity=".3" stroke-dasharray="4,3" marker-end="url(#arr3)"/>
+    </svg>
+  </div>
+
+  <div class="callout cyan">
+    <strong>线程模型：</strong>姿态检测（MediaPipe推理）必须运行在独立线程，禁止与音频回调共享线程。音频回调（sounddevice callback）是实时线程，禁止分配内存、禁止加锁、禁止任何阻塞操作。两者通过无锁环形缓冲区（lock-free ring buffer）传递触发事件。
+  </div>
+</section>
+
+<!-- 02 POSE ──────────────────────────────────────────── -->
+<section class="doc-section" id="pose">
+  <div class="sec-id">02</div>
+  <h2>姿态检测管线</h2>
+  <div class="mod-badge">模块 <em>PoseDetector</em> · 语言 <b>Python</b> · 线程 独立推理线程</div>
+
+  <p>姿态检测管线负责从摄像头原始帧中提取33个关键点，并维护一个带时间戳的滑动窗口用于速度和加速度计算。</p>
+
+  <h3>关键初始化参数</h3>
+  <pre>
+    <div class="pre-header"><span class="pre-lang">python</span><span class="pre-file">pose_detector.py</span></div>
+    <code><span class="cm"># 性能关键参数</span>
+<span class="dec">cap</span> = cv2.VideoCapture(<span class="num">0</span>)
+cap.set(cv2.CAP_PROP_FPS, <span class="num">60</span>)
+cap.set(cv2.CAP_PROP_BUFFERSIZE, <span class="num">1</span>)      <span class="cm"># 关键：清空积压帧</span>
+cap.set(cv2.CAP_PROP_FRAME_WIDTH, <span class="num">640</span>)
+cap.set(cv2.CAP_PROP_FRAME_HEIGHT, <span class="num">480</span>)
+
+<span class="dec">mp_pose</span> = mp.solutions.pose.Pose(
+    model_complexity=<span class="num">1</span>,             <span class="cm"># 0=快 1=均衡 2=精准，用1</span>
+    smooth_landmarks=<span class="kw">True</span>,
+    enable_segmentation=<span class="kw">False</span>,      <span class="cm"># 关闭分割，节省约8ms</span>
+    min_detection_confidence=<span class="num">0.6</span>,
+    min_tracking_confidence=<span class="num">0.5</span>,
+)</code>
+  </pre>
+
+  <h3>帧处理循环</h3>
+  <pre>
+    <div class="pre-header"><span class="pre-lang">python</span><span class="pre-file">pose_detector.py</span></div>
+    <code><span class="kw">class</span> <span class="ty">PoseDetector</span>:
+    <span class="kw">def</span> <span class="fn">__init__</span>(<span class="dec">self</span>, ring_buffer: <span class="ty">LockFreeRingBuffer</span>):
+        <span class="dec">self</span>.ring   = ring_buffer       <span class="cm"># 向触发引擎发送事件</span>
+        <span class="dec">self</span>.history = deque(maxlen=<span class="num">8</span>)  <span class="cm"># 带时间戳的关键点历史</span>
+        <span class="dec">self</span>.trunk_len = <span class="kw">None</span>          <span class="cm"># 首帧校准后固定</span>
+
+    <span class="kw">def</span> <span class="fn">process_frame</span>(<span class="dec">self</span>, frame: np.ndarray, ts_ns: <span class="ty">int</span>):
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        results = <span class="dec">self</span>.mp_pose.process(rgb)
+        <span class="kw">if not</span> results.pose_landmarks:
+            <span class="kw">return</span>
+
+        lm = results.pose_landmarks.landmark
+
+        <span class="cm"># 1. 计算躯干长度（首次校准后缓存）</span>
+        trunk = <span class="dec">self</span>.<span class="fn">_compute_trunk_length</span>(lm)
+        <span class="kw">if</span> <span class="dec">self</span>.trunk_len <span class="kw">is None</span>:
+            <span class="dec">self</span>.trunk_len = trunk
+
+        <span class="cm"># 2. 归一化所有关键点到躯干坐标系</span>
+        frame_data = <span class="ty">FrameData</span>(
+            ts_ns=ts_ns,
+            landmarks=<span class="dec">self</span>.<span class="fn">_normalize_landmarks</span>(lm, <span class="dec">self</span>.trunk_len),
+        )
+
+        <span class="cm"># 3. 计算速度（用时间戳，而不是帧数）</span>
+        <span class="kw">if</span> <span class="built-in">len</span>(<span class="dec">self</span>.history) >= <span class="num">2</span>:
+            frame_data.velocities = <span class="dec">self</span>.<span class="fn">_compute_velocities</span>(
+                frame_data, <span class="dec">self</span>.history[-<span class="num">1</span>]
+            )
+            frame_data.accelerations = <span class="dec">self</span>.<span class="fn">_compute_accelerations</span>(
+                frame_data.velocities, <span class="dec">self</span>.history[-<span class="num">1</span>].velocities
+            )
+
+        <span class="dec">self</span>.history.append(frame_data)
+        <span class="dec">self</span>.ring.<span class="fn">push</span>(frame_data)   <span class="cm"># 无锁写入</span>
+
+    <span class="kw">def</span> <span class="fn">_compute_trunk_length</span>(<span class="dec">self</span>, lm) -> <span class="ty">float</span>:
+        <span class="cm"># 使用多段测量取均值，提高稳定性</span>
+        shoulder_mid_y = (lm[<span class="num">11</span>].y + lm[<span class="num">12</span>].y) / <span class="num">2</span>
+        hip_mid_y      = (lm[<span class="num">23</span>].y + lm[<span class="num">24</span>].y) / <span class="num">2</span>
+        neck_y         = (lm[<span class="num">11</span>].y + lm[<span class="num">12</span>].y) / <span class="num">2</span>
+        <span class="kw">return</span> abs(shoulder_mid_y - hip_mid_y) + <span class="num">1e-6</span>
+
+    <span class="kw">def</span> <span class="fn">_compute_velocities</span>(<span class="dec">self</span>, curr: <span class="ty">FrameData</span>, prev: <span class="ty">FrameData</span>) -> <span class="ty">dict</span>:
+        dt = (curr.ts_ns - prev.ts_ns) * <span class="num">1e-9</span>  <span class="cm"># ns → s</span>
+        <span class="kw">if</span> dt <= <span class="num">0</span>: <span class="kw">return</span> {}
+        <span class="kw">return</span> {
+            idx: <span class="ty">Vec3</span>(
+                (curr.landmarks[idx].x - prev.landmarks[idx].x) / dt,
+                (curr.landmarks[idx].y - prev.landmarks[idx].y) / dt,
+                (curr.landmarks[idx].z - prev.landmarks[idx].z) / dt,
+            )
+            <span class="kw">for</span> idx <span class="kw">in</span> TRACKED_LANDMARKS  <span class="cm"># 只计算需要的关键点</span>
+        }</code>
+  </pre>
+
+  <div class="callout amber">
+    <strong>关键点索引常量：</strong><code>TRACKED_LANDMARKS = {11,12,13,14,15,16,23,24,25,26,27,28}</code>
+    分别对应双肩、双肘、双腕、双髋、双膝、双踝。只追踪这12个，减少计算量约60%。
+  </div>
+</section>
+
+<!-- 03 COORDS ────────────────────────────────────────── -->
+<section class="doc-section" id="coords">
+  <div class="sec-id">03</div>
+  <h2>归一化坐标系</h2>
+  <div class="mod-badge">模块 <em>CoordNormalizer</em> · 目的 跨体型一致性</div>
+
+  <p>所有后续判定逻辑使用归一化坐标，而不是 MediaPipe 原始的屏幕坐标。这是保证不同身高体型用户体验一致的基础。</p>
+
+  <pre>
+    <div class="pre-header"><span class="pre-lang">python</span><span class="pre-file">coord_normalizer.py</span></div>
+    <code><span class="kw">def</span> <span class="fn">normalize_landmark</span>(lm_raw, mid_hip: <span class="ty">Vec3</span>, trunk_len: <span class="ty">float</span>) -> <span class="ty">Vec3</span>:
+    <span class="cm">"""
+    将 MediaPipe 原始坐标转换为躯干相对归一化坐标。
+
+    原始坐标：[0,1] 屏幕归一化，Y轴向下
+    输出坐标：以 mid_hip 为原点，Y轴向上，trunk_len=1.0 为单位
+    """</span>
+    <span class="cm"># MediaPipe Y轴向下，转为向上</span>
+    x_norm = (lm_raw.x - mid_hip.x) / trunk_len
+    y_norm = (mid_hip.y - lm_raw.y) / trunk_len  <span class="cm"># 注意符号</span>
+    z_norm = (lm_raw.z - mid_hip.z) / trunk_len
+    <span class="kw">return</span> <span class="ty">Vec3</span>(x_norm, y_norm, z_norm)
+
+<span class="cm"># 典型归一化后各关键点参考值（站立中性姿态）</span>
+<span class="cm"># LM_WRIST_L  ≈ Vec3(-0.35, +0.30, 0.0)   左手腕自然下垂</span>
+<span class="cm"># LM_SHOULDER ≈ Vec3(±0.22, +0.90, 0.0)   双肩</span>
+<span class="cm"># LM_ANKLE    ≈ Vec3(±0.10, -1.20, 0.0)   双踝（低于髋部）</span>
+<span class="cm"># 手举过头顶  ≈ Vec3(±0.xx, +1.50, 0.0)  超过躯干长度</span></code>
+  </pre>
+
+  <h3>镜像处理</h3>
+  <p>摄像头默认左右镜像，使用户在屏幕上看到的是自然的"镜子视角"。在归一化前执行水平翻转：<code>x_flipped = 1.0 - x_raw</code>。这使得"用户右手"始终对应正X方向。</p>
+
+  <div class="callout amber">
+    <strong>首帧校准：</strong>trunk_len 在第一次检测到完整姿态时固定，不随后续帧变化（除非重新校准）。这防止用户靠近/远离摄像头时触发灵敏度漂移。校准时要求用户站立、双臂自然下垂，系统采集10帧取中位值。
+  </div>
+</section>
+
+<!-- 04 ZONES ─────────────────────────────────────────── -->
+<section class="doc-section" id="zones">
+  <div class="sec-id">04</div>
+  <h2>区域映射系统</h2>
+  <div class="mod-badge">模块 <em>ZoneResolver</em> · 每帧运行</div>
+
+  <p>ZoneResolver 负责将关键点的归一化坐标映射到各乐器的"演奏区域"。三类乐器各有独立的区域定义，存储为可配置的 JSON 文件，方便关卡设计调整。</p>
+
+  <h3>区域定义格式</h3>
+  <div class="schema">
+    <div class="schema-header">📐 ZoneDefinition (JSON)</div>
+    <table>
+      <tr><th>字段</th><th>类型</th><th>说明</th></tr>
+      <tr><td class="field-name">id</td><td class="field-type">string</td><td class="field-desc">区域唯一标识，如 "drum.snare"、"key.mid"</td></tr>
+      <tr><td class="field-name">landmark</td><td class="field-type">int | int[]</td><td class="field-desc">追踪的关键点索引（单个或组合平均）</td></tr>
+      <tr><td class="field-name">axis</td><td class="field-type">"x"|"y"|"xy"</td><td class="field-desc">用于判定的坐标轴</td></tr>
+      <tr><td class="field-name">bounds</td><td class="field-type">{min,max}</td><td class="field-desc">区域边界（归一化坐标）</td></tr>
+      <tr><td class="field-name">hysteresis</td><td class="field-type">float</td><td class="field-desc">滞回带宽度，默认0.08（躯干单位）</td></tr>
+      <tr><td class="field-name">trigger_type</td><td class="field-type">"hit"|"hold"|"bow"</td><td class="field-desc">hit=打击触发，hold=持续停留，bow=速度方向</td></tr>
+    </table>
+  </div>
+
+  <h3>打击乐区域定义（示例）</h3>
+  <pre>
+    <div class="pre-header"><span class="pre-lang">json</span><span class="pre-file">zones/percussion.json</span></div>
+    <code>{
+  <span class="str">"instrument"</span>: <span class="str">"percussion"</span>,
+  <span class="str">"zones"</span>: [
+    {
+      <span class="str">"id"</span>: <span class="str">"drum.crash"</span>,
+      <span class="str">"landmark"</span>: <span class="num">15</span>,            <span class="cm">// 左手腕</span>
+      <span class="str">"axis"</span>: <span class="str">"y"</span>,
+      <span class="str">"bounds"</span>: { <span class="str">"min"</span>: <span class="num">0.85</span>, <span class="str">"max"</span>: <span class="num">2.0</span> },  <span class="cm">// Y > 0.85 trunk = 高区</span>
+      <span class="str">"hysteresis"</span>: <span class="num">0.08</span>,
+      <span class="str">"trigger_type"</span>: <span class="str">"hit"</span>
+    },
+    {
+      <span class="str">"id"</span>: <span class="str">"drum.snare"</span>,
+      <span class="str">"landmark"</span>: <span class="num">15</span>,
+      <span class="str">"axis"</span>: <span class="str">"y"</span>,
+      <span class="str">"bounds"</span>: { <span class="str">"min"</span>: <span class="num">0.25</span>, <span class="str">"max"</span>: <span class="num">0.75</span> },
+      <span class="str">"hysteresis"</span>: <span class="num">0.08</span>,
+      <span class="str">"trigger_type"</span>: <span class="str">"hit"</span>
+    },
+    {
+      <span class="str">"id"</span>: <span class="str">"drum.kick"</span>,
+      <span class="str">"landmark"</span>: <span class="num">27</span>,            <span class="cm">// 左踝</span>
+      <span class="str">"axis"</span>: <span class="str">"y"</span>,
+      <span class="str">"bounds"</span>: { <span class="str">"min"</span>: <span class="num">-0.8</span>, <span class="str">"max"</span>: <span class="num">-0.4</span> }, <span class="cm">// 脚踝高于静止位</span>
+      <span class="str">"hysteresis"</span>: <span class="num">0.06</span>,
+      <span class="str">"trigger_type"</span>: <span class="str">"hit"</span>
+    }
+  ]
+}</code>
+  </pre>
+
+  <h3>滞回区实现</h3>
+  <pre>
+    <div class="pre-header"><span class="pre-lang">python</span><span class="pre-file">zone_resolver.py</span></div>
+    <code><span class="kw">class</span> <span class="ty">ZoneState</span>:
+    <span class="kw">def</span> <span class="fn">__init__</span>(<span class="dec">self</span>, zone_def: <span class="ty">ZoneDefinition</span>):
+        <span class="dec">self</span>.zone    = zone_def
+        <span class="dec">self</span>.active  = <span class="kw">False</span>   <span class="cm"># 当前是否在区域内</span>
+        <span class="dec">self</span>.h       = zone_def.hysteresis
+
+    <span class="kw">def</span> <span class="fn">update</span>(<span class="dec">self</span>, value: <span class="ty">float</span>) -> <span class="ty">bool</span>:
+        <span class="cm">"""返回是否状态发生变化（进入或离开区域）"""</span>
+        z = <span class="dec">self</span>.zone
+        <span class="kw">if not</span> <span class="dec">self</span>.active:
+            <span class="cm"># 未在区域内：使用完整边界判断进入</span>
+            entered = z.bounds.min <= value <= z.bounds.max
+            <span class="kw">if</span> entered:
+                <span class="dec">self</span>.active = <span class="kw">True</span>
+                <span class="kw">return True</span>   <span class="cm"># 事件：ZONE_ENTER</span>
+        <span class="kw">else</span>:
+            <span class="cm"># 在区域内：使用收缩后的边界判断离开（滞回）</span>
+            exited = value < z.bounds.min - <span class="dec">self</span>.h <span class="kw">or</span> value > z.bounds.max + <span class="dec">self</span>.h
+            <span class="kw">if</span> exited:
+                <span class="dec">self</span>.active = <span class="kw">False</span>
+                <span class="kw">return True</span>   <span class="cm"># 事件：ZONE_EXIT</span>
+        <span class="kw">return False</span></code>
+  </pre>
+</section>
+
+<!-- 05 TRIGGER ───────────────────────────────────────── -->
+<section class="doc-section" id="trigger">
+  <div class="sec-id">05</div>
+  <h2>触发引擎</h2>
+  <div class="mod-badge">模块 <em>TriggerEngine</em> · 核心模块 · 每帧每肢体运行</div>
+
+  <p>触发引擎是整个系统延迟性能的决定因素。每个被追踪的肢体（左腕、右腕、左踝、右踝）维护一个独立的有限状态机（FSM），实现"速度上升沿预判触发"策略。</p>
+
+  <h3>每肢体 FSM 状态图</h3>
+  <div class="state-row">
+    <div class="state idle">IDLE<br><span style="font-size:9px;color:var(--mute)">速度 &lt; onset_lo</span></div>
+    <div class="state-arrow">→<br><span>vel &gt; onset_lo</span></div>
+    <div class="state armed">ARMED<br><span style="font-size:9px;color:var(--mute)">速度上升中</span></div>
+    <div class="state-arrow">→<br><span>vel &gt; onset_hi</span></div>
+    <div class="state predict">PREDICT<br><span style="font-size:9px;color:var(--mute)">轨迹外推</span></div>
+    <div class="state-arrow">→<br><span>t_impact≤latency</span></div>
+    <div class="state trigger">TRIGGERED<br><span style="font-size:9px;color:var(--mute)">发出声音</span></div>
+    <div class="state-arrow">→<br><span>vel &lt; 0</span></div>
+    <div class="state cool">COOLDOWN<br><span style="font-size:9px;color:var(--mute)">180ms</span></div>
+    <div class="state-arrow">→<br><span>cooldown到期</span></div>
+    <div class="state idle">IDLE</div>
+  </div>
+
+  <div class="callout amber">
+    <strong>两级阈值设计：</strong>onset_lo（低阈值）用于进入 ARMED 状态，约为 onset_hi 的 40%。这实现了"提前感知意图"的效果——手刚开始加速时系统就进入待命，不等到峰值速度。onset_hi 才是真正的触发确认，防止日常慢动作误触发。
+  </div>
+
+  <h3>完整 FSM 实现</h3>
+  <pre>
+    <div class="pre-header"><span class="pre-lang">python</span><span class="pre-file">trigger_engine.py</span></div>
+    <code><span class="kw">from</span> dataclasses <span class="kw">import</span> dataclass
+<span class="kw">from</span> enum        <span class="kw">import</span> Enum, auto
+<span class="kw">import</span> numpy      <span class="kw">as</span> np
+
+<span class="kw">class</span> <span class="ty">TriggerState</span>(Enum):
+    IDLE      = auto()
+    ARMED     = auto()
+    PREDICT   = auto()
+    TRIGGERED = auto()
+    COOLDOWN  = auto()
+
+@dataclass
+<span class="kw">class</span> <span class="ty">TriggerConfig</span>:
+    onset_lo:        <span class="ty">float</span> = <span class="num">0.018</span>  <span class="cm"># 进入 ARMED 的速度下限（归一化坐标/s）</span>
+    onset_hi:        <span class="ty">float</span> = <span class="num">0.038</span>  <span class="cm"># 确认触发的速度阈值</span>
+    surface_y:       <span class="ty">float</span> = <span class="num">0.30</span>   <span class="cm"># 虚拟打击面 Y 坐标（按乐器区域设定）</span>
+    cooldown_ms:     <span class="ty">float</span> = <span class="num">160</span>    <span class="cm"># 触发后冷却时间 (ms)</span>
+    system_latency:  <span class="ty">float</span> = <span class="num">0.028</span>  <span class="cm"># 实测系统总延迟 (s)，校准后写入</span>
+    history_len:     <span class="ty">int</span>   = <span class="num">6</span>     <span class="cm"># 用于轨迹拟合的历史帧数</span>
+
+<span class="kw">class</span> <span class="ty">LimbTrigger</span>:
+    <span class="kw">def</span> <span class="fn">__init__</span>(<span class="dec">self</span>, limb_id: <span class="ty">str</span>, cfg: <span class="ty">TriggerConfig</span>):
+        <span class="dec">self</span>.limb_id      = limb_id
+        <span class="dec">self</span>.cfg          = cfg
+        <span class="dec">self</span>.state        = <span class="ty">TriggerState</span>.IDLE
+        <span class="dec">self</span>.history      = deque(maxlen=cfg.history_len)  <span class="cm"># (ts_s, norm_y, vel_y)</span>
+        <span class="dec">self</span>.cooldown_end = <span class="num">0.0</span>
+        <span class="dec">self</span>.trigger_vel  = <span class="num">0.0</span>   <span class="cm"># 触发时的速度（用于力度映射）</span>
+        <span class="dec">self</span>.already_triggered = <span class="kw">False</span>
+
+    <span class="kw">def</span> <span class="fn">update</span>(<span class="dec">self</span>, ts_s: <span class="ty">float</span>, norm_y: <span class="ty">float</span>, vel_y: <span class="ty">float</span>) -> <span class="ty">TriggerEvent | None</span>:
+        <span class="dec">self</span>.history.append((ts_s, norm_y, vel_y))
+
+        <span class="cm"># COOLDOWN 检查</span>
+        <span class="kw">if</span> <span class="dec">self</span>.state == <span class="ty">TriggerState</span>.COOLDOWN:
+            <span class="kw">if</span> ts_s < <span class="dec">self</span>.cooldown_end:
+                <span class="kw">return None</span>
+            <span class="dec">self</span>.state = <span class="ty">TriggerState</span>.IDLE
+            <span class="dec">self</span>.already_triggered = <span class="kw">False</span>
+
+        <span class="cm"># IDLE → ARMED</span>
+        <span class="kw">if</span> <span class="dec">self</span>.state == <span class="ty">TriggerState</span>.IDLE:
+            <span class="kw">if</span> vel_y > <span class="dec">self</span>.cfg.onset_lo:
+                <span class="dec">self</span>.state = <span class="ty">TriggerState</span>.ARMED
+            <span class="kw">return None</span>
+
+        <span class="cm"># ARMED → PREDICT 或 回退到 IDLE（速度下降说明是慢动作）</span>
+        <span class="kw">if</span> <span class="dec">self</span>.state == <span class="ty">TriggerState</span>.ARMED:
+            <span class="kw">if</span> vel_y > <span class="dec">self</span>.cfg.onset_hi:
+                <span class="dec">self</span>.state = <span class="ty">TriggerState</span>.PREDICT
+            <span class="kw">elif</span> <span class="built-in">len</span>(<span class="dec">self</span>.history) >= <span class="num">3</span>:
+                <span class="cm"># 速度连续3帧下降 → 不是击打，重置</span>
+                vels = [h[<span class="num">2</span>] <span class="kw">for</span> h <span class="kw">in</span> list(<span class="dec">self</span>.history)[-<span class="num">3</span>:]]
+                <span class="kw">if</span> vels[<span class="num">0</span>] > vels[<span class="num">1</span>] > vels[<span class="num">2</span>]:
+                    <span class="dec">self</span>.state = <span class="ty">TriggerState</span>.IDLE
+            <span class="kw">return None</span>
+
+        <span class="cm"># PREDICT → 轨迹外推，判断是否到触发时机</span>
+        <span class="kw">if</span> <span class="dec">self</span>.state == <span class="ty">TriggerState</span>.PREDICT:
+            t_impact = <span class="dec">self</span>.<span class="fn">_predict_impact_time</span>(norm_y, vel_y)
+
+            <span class="cm"># 提前量 = 系统总延迟，使声音在预测接触时刻响起</span>
+            <span class="kw">if</span> t_impact <span class="kw">is not None</span> <span class="kw">and</span> t_impact <= <span class="dec">self</span>.cfg.system_latency * <span class="num">1.3</span>:
+                <span class="kw">return</span> <span class="dec">self</span>.<span class="fn">_do_trigger</span>(ts_s, vel_y)
+
+            <span class="cm"># Fallback：如果加速度已过零点（速度峰值），立即触发</span>
+            <span class="kw">if</span> <span class="built-in">len</span>(<span class="dec">self</span>.history) >= <span class="num">2</span>:
+                prev_vel = <span class="dec">self</span>.history[-<span class="num">2</span>][<span class="num">2</span>]
+                <span class="kw">if</span> prev_vel > vel_y <span class="kw">and not</span> <span class="dec">self</span>.already_triggered:
+                    <span class="kw">return</span> <span class="dec">self</span>.<span class="fn">_do_trigger</span>(ts_s, prev_vel)  <span class="cm"># 用峰值速度</span>
+
+            <span class="cm"># 速度大幅下降说明已过击打点，触发并重置</span>
+            <span class="kw">if</span> vel_y < <span class="dec">self</span>.cfg.onset_lo * <span class="num">0.5</span> <span class="kw">and not</span> <span class="dec">self</span>.already_triggered:
+                <span class="kw">return</span> <span class="dec">self</span>.<span class="fn">_do_trigger</span>(ts_s, vel_y)
+
+        <span class="kw">return None</span>
+
+    <span class="kw">def</span> <span class="fn">_predict_impact_time</span>(<span class="dec">self</span>, norm_y: <span class="ty">float</span>, vel_y: <span class="ty">float</span>) -> <span class="ty">float | None</span>:
+        <span class="kw">if</span> vel_y <= <span class="num">1e-4</span> <span class="kw">or</span> norm_y >= <span class="dec">self</span>.cfg.surface_y:
+            <span class="kw">return None</span>
+        dist = <span class="dec">self</span>.cfg.surface_y - norm_y
+        <span class="kw">if</span> <span class="built-in">len</span>(<span class="dec">self</span>.history) >= <span class="num">4</span>:
+            <span class="cm"># 二次多项式轨迹拟合（更精确）</span>
+            ts   = np.array([h[<span class="num">0</span>] <span class="kw">for</span> h <span class="kw">in</span> <span class="dec">self</span>.history]) - <span class="dec">self</span>.history[-<span class="num">1</span>][<span class="num">0</span>]
+            ys   = np.array([h[<span class="num">1</span>] <span class="kw">for</span> h <span class="kw">in</span> <span class="dec">self</span>.history])
+            <span class="kw">try</span>:
+                coeffs = np.polyfit(ts, ys, <span class="num">2</span>)
+                <span class="cm"># 求解 poly(t) = surface_y</span>
+                roots = np.roots([coeffs[<span class="num">0</span>], coeffs[<span class="num">1</span>], coeffs[<span class="num">2</span>] - <span class="dec">self</span>.cfg.surface_y])
+                pos_roots = [r.real <span class="kw">for</span> r <span class="kw">in</span> roots <span class="kw">if</span> r.imag == <span class="num">0</span> <span class="kw">and</span> r.real > <span class="num">0</span>]
+                <span class="kw">if</span> pos_roots:
+                    <span class="kw">return</span> <span class="built-in">min</span>(pos_roots)
+            <span class="kw">except</span>:
+                <span class="kw">pass</span>
+        <span class="cm"># 退化为线性估计</span>
+        <span class="kw">return</span> dist / vel_y
+
+    <span class="kw">def</span> <span class="fn">_do_trigger</span>(<span class="dec">self</span>, ts_s: <span class="ty">float</span>, vel_y: <span class="ty">float</span>) -> <span class="ty">TriggerEvent</span>:
+        <span class="dec">self</span>.state              = <span class="ty">TriggerState</span>.COOLDOWN
+        <span class="dec">self</span>.cooldown_end       = ts_s + <span class="dec">self</span>.cfg.cooldown_ms / <span class="num">1000</span>
+        <span class="dec">self</span>.already_triggered  = <span class="kw">True</span>
+        velocity_norm           = <span class="built-in">min</span>(vel_y / <span class="num">0.15</span>, <span class="num">1.0</span>)  <span class="cm"># 0~1 力度</span>
+        <span class="kw">return</span> <span class="ty">TriggerEvent</span>(
+            limb_id  = <span class="dec">self</span>.limb_id,
+            ts_s     = ts_s,
+            velocity = velocity_norm,
+        )</code>
+  </pre>
+
+  <h3>延迟预算分析</h3>
+  <div class="lat-stack">
+    <div class="lat-row">
+      <div class="lat-label">摄像头缓冲清空</div>
+      <div class="lat-bar-wrap"><div class="lat-fill" style="width:5%;background:linear-gradient(90deg,#3ddc97,#41d0f5)">0</div></div>
+      <div class="lat-val">~0ms</div>
+    </div>
+    <div class="lat-row">
+      <div class="lat-label">摄像头一帧时间</div>
+      <div class="lat-bar-wrap"><div class="lat-fill" style="width:24%;background:linear-gradient(90deg,#3ddc97,#41d0f5)">16ms</div></div>
+      <div class="lat-val">16ms</div>
+    </div>
+    <div class="lat-row">
+      <div class="lat-label">MediaPipe 推理</div>
+      <div class="lat-bar-wrap"><div class="lat-fill" style="width:25%;background:linear-gradient(90deg,#41d0f5,#5b8df6)">15ms</div></div>
+      <div class="lat-val">15ms</div>
+    </div>
+    <div class="lat-row">
+      <div class="lat-label">触发预判抵消</div>
+      <div class="lat-bar-wrap"><div class="lat-fill" style="width:48%;background:rgba(61,220,151,.3);border:1px dashed #3ddc97">预判提前量 ≈ −28ms</div></div>
+      <div class="lat-val" style="color:var(--green)">−28ms</div>
+    </div>
+    <div class="lat-row">
+      <div class="lat-label">音频缓冲 (128帧)</div>
+      <div class="lat-bar-wrap"><div class="lat-fill" style="width:5%;background:linear-gradient(90deg,#3ddc97,#41d0f5)">3ms</div></div>
+      <div class="lat-val">3ms</div>
+    </div>
+    <div class="lat-row" style="border-top:1px solid var(--border);padding-top:8px;">
+      <div class="lat-label" style="color:var(--text);font-weight:600">合计（P95目标）</div>
+      <div class="lat-bar-wrap"><div class="lat-fill" style="width:9%;background:linear-gradient(90deg,#3ddc97,#41d0f5);font-weight:700">≤28ms</div></div>
+      <div class="lat-val" style="color:var(--green);font-weight:700">≤28ms</div>
+    </div>
+  </div>
+</section>
+
+<!-- 06 LATENCY CALIB ─────────────────────────────────── -->
+<section class="doc-section" id="latency">
+  <div class="sec-id">06</div>
+  <h2>延迟校准系统</h2>
+  <div class="mod-badge">模块 <em>LatencyCalibrator</em> · 会话启动时运行一次</div>
+
+  <p>系统总延迟（摄像头延迟 + 推理时间 + 音频缓冲延迟）在不同硬件上差异显著（15ms ~ 80ms）。校准系统在每次会话开始时自动测量，将测量值写入 <code>TriggerConfig.system_latency</code>。</p>
+
+  <pre>
+    <div class="pre-header"><span class="pre-lang">python</span><span class="pre-file">latency_calibrator.py</span></div>
+    <code><span class="kw">class</span> <span class="ty">LatencyCalibrator</span>:
+    <span class="cm">"""
+    校准流程（用户可见）：
+    1. 屏幕显示闪光 + 播放短促 click 声
+    2. 用户听到声音后立即击打（反应测试）
+    3. 记录 [声音发出时刻] 到 [触发检测时刻] 的时差
+    4. 重复 8 次，取中位数
+    5. total_latency = median(round_trips) - user_reaction_median(~180ms)
+    
+    也可以用麦克风方式：发出指令 → 麦克风捕捉声音 → 差值即音频延迟
+    推荐在有麦克风时优先使用麦克风方式，精度更高。
+    """</span>
+
+    <span class="kw">def</span> <span class="fn">measure_audio_latency</span>(<span class="dec">self</span>) -> <span class="ty">float</span>:
+        <span class="cm"># 方法A：直接估算（无需麦克风）</span>
+        sr, buf_size = sd.query_devices(<span class="kw">None</span>, <span class="str">'output'</span>)[<span class="str">'default_samplerate'</span>], <span class="num">128</span>
+        audio_latency = buf_size / sr          <span class="cm"># 128/44100 ≈ 2.9ms</span>
+
+        <span class="cm"># 方法B：麦克风回路测量（有条件时使用）</span>
+        <span class="cm"># t0 = time.perf_counter()</span>
+        <span class="cm"># sd.play(click_signal, sr)</span>
+        <span class="cm"># recorded = sd.rec(int(sr * 0.2), samplerate=sr, channels=1)</span>
+        <span class="cm"># sd.wait()</span>
+        <span class="cm"># onset_idx = np.argmax(np.abs(recorded) > threshold)</span>
+        <span class="cm"># audio_latency = onset_idx / sr</span>
+
+        camera_latency  = <span class="num">1.0</span> / <span class="num">60</span>          <span class="cm"># 1帧 @ 60fps ≈ 16.7ms</span>
+        inference_latency = <span class="dec">self</span>.<span class="fn">_benchmark_mediapipe</span>()   <span class="cm"># 实际推理计时</span>
+
+        total = audio_latency + camera_latency + inference_latency
+        <span class="kw">return</span> total
+
+    <span class="kw">def</span> <span class="fn">_benchmark_mediapipe</span>(<span class="dec">self</span>, n=<span class="num">10</span>) -> <span class="ty">float</span>:
+        <span class="cm">"""对当前硬件上的 MediaPipe 推理时间计时"""</span>
+        dummy = np.zeros((<span class="num">480</span>, <span class="num">640</span>, <span class="num">3</span>), dtype=np.uint8)
+        times = []
+        <span class="kw">for</span> _ <span class="kw">in</span> <span class="built-in">range</span>(n):
+            t = time.perf_counter()
+            <span class="dec">self</span>.pose.process(dummy)
+            times.append(time.perf_counter() - t)
+        <span class="kw">return</span> np.median(times)</code>
+  </pre>
+</section>
+
+<!-- 07 SCRIPT RT ──────────────────────────────────────── -->
+<section class="doc-section" id="script-rt">
+  <div class="sec-id">07</div>
+  <h2>动作脚本运行时</h2>
+  <div class="mod-badge">模块 <em>ScriptRuntime</em> · 消费 TriggerEvent · 输出 MatchResult</div>
+
+  <p>ScriptRuntime 维护一个按时间排序的待匹配事件队列（Event Window），当收到 TriggerEvent 时，在队列中寻找最近的匹配事件，计算时间和空间偏差，输出 MatchResult 供音质引擎使用。</p>
+
+  <pre>
+    <div class="pre-header"><span class="pre-lang">python</span><span class="pre-file">script_runtime.py</span></div>
+    <code><span class="kw">class</span> <span class="ty">ScriptRuntime</span>:
+    <span class="kw">def</span> <span class="fn">__init__</span>(<span class="dec">self</span>, script: <span class="ty">MotionScript</span>, clock_fn=time.perf_counter):
+        <span class="dec">self</span>.script    = script
+        <span class="dec">self</span>.clock     = clock_fn
+        <span class="dec">self</span>.cursor    = <span class="num">0</span>         <span class="cm"># 当前脚本进度指针</span>
+        <span class="dec">self</span>.window    = []       <span class="cm"># 当前活跃的待匹配事件</span>
+        <span class="dec">self</span>.start_ts  = <span class="kw">None</span>    <span class="cm"># 音乐开始时刻</span>
+        <span class="dec">self</span>.missed    = []       <span class="cm"># 已超时未被触发的事件</span>
+
+    <span class="kw">def</span> <span class="fn">start</span>(<span class="dec">self</span>):
+        <span class="dec">self</span>.start_ts = <span class="dec">self</span>.clock()
+
+    <span class="kw">def</span> <span class="fn">tick</span>(<span class="dec">self</span>) -> <span class="ty">list[MissEvent]</span>:
+        <span class="cm">"""每帧调用，推进游戏时间，管理事件窗口"""</span>
+        now = <span class="dec">self</span>.clock() - <span class="dec">self</span>.start_ts
+
+        <span class="cm"># 将当前时间窗口内的脚本事件加入活跃队列</span>
+        lookahead = <span class="num">0.5</span>   <span class="cm"># 提前加载未来0.5秒的事件</span>
+        <span class="kw">while</span> (<span class="dec">self</span>.cursor < <span class="built-in">len</span>(<span class="dec">self</span>.script.events) <span class="kw">and</span>
+               <span class="dec">self</span>.script.events[<span class="dec">self</span>.cursor].t <= now + lookahead):
+            <span class="dec">self</span>.window.append(<span class="dec">self</span>.script.events[<span class="dec">self</span>.cursor])
+            <span class="dec">self</span>.cursor += <span class="num">1</span>
+
+        <span class="cm"># 清理已超时事件（判定为 MISS）</span>
+        misses = []
+        alive  = []
+        <span class="kw">for</span> ev <span class="kw">in</span> <span class="dec">self</span>.window:
+            deadline = ev.t + ev.window_ms / <span class="num">1000.0</span>
+            <span class="kw">if</span> now > deadline:
+                misses.append(<span class="ty">MissEvent</span>(script_event=ev, miss_time=now))
+            <span class="kw">else</span>:
+                alive.append(ev)
+        <span class="dec">self</span>.window = alive
+        <span class="kw">return</span> misses
+
+    <span class="kw">def</span> <span class="fn">on_trigger</span>(<span class="dec">self</span>, event: <span class="ty">TriggerEvent</span>, zone_id: <span class="ty">str</span>) -> <span class="ty">MatchResult | None</span>:
+        <span class="cm">"""收到触发事件时，在活跃窗口中寻找最佳匹配"""</span>
+        now = <span class="dec">self</span>.clock() - <span class="dec">self</span>.start_ts
+        best_match = <span class="kw">None</span>
+        best_score = -<span class="num">1</span>
+
+        <span class="kw">for</span> ev <span class="kw">in</span> <span class="dec">self</span>.window:
+            <span class="kw">if</span> ev.instrument_type != event.instrument_type:
+                <span class="kw">continue</span>
+            <span class="kw">if</span> ev.role != event.player_role:
+                <span class="kw">continue</span>
+
+            <span class="cm"># 时间偏差得分 [0,1]</span>
+            dt_abs   = abs(now - ev.t) * <span class="num">1000</span>   <span class="cm"># ms</span>
+            t_score  = <span class="built-in">max</span>(<span class="num">0</span>, <span class="num">1.0</span> - dt_abs / ev.window_ms)
+
+            <span class="cm"># 区域偏差得分 [0,1]</span>
+            z_score  = <span class="dec">self</span>.<span class="fn">_zone_score</span>(zone_id, ev.target_zone)
+
+            combined = t_score * <span class="num">0.7</span> + z_score * <span class="num">0.3</span>
+            <span class="kw">if</span> combined > best_score:
+                best_score = combined
+                best_match = ev
+
+        <span class="kw">if</span> best_match:
+            <span class="dec">self</span>.window.remove(best_match)
+            <span class="kw">return</span> <span class="ty">MatchResult</span>(
+                script_event  = best_match,
+                trigger_event = event,
+                time_delta_ms = (now - best_match.t) * <span class="num">1000</span>,
+                zone_id       = zone_id,
+                velocity      = event.velocity,
+                score         = best_score,
+            )
+        <span class="kw">return None</span>   <span class="cm"># 无对应脚本事件（在自由模式中允许）</span></code>
+  </pre>
+</section>
+
+<!-- 08 AUDIO ─────────────────────────────────────────── -->
+<section class="doc-section" id="audio">
+  <div class="sec-id">08</div>
+  <h2>音频引擎</h2>
+  <div class="mod-badge">模块 <em>AudioEngine</em> · 实时线程 · buffer=128</div>
+
+  <p>音频引擎分两个部分：<strong>Sample Scheduler</strong>（调度采样播放）和 <strong>DSP Modulator</strong>（根据质量分实时调制音色）。两者运行在同一实时音频回调中，严格禁止阻塞。</p>
+
+  <h3>采样库组织</h3>
+  <div class="schema">
+    <div class="schema-header">🎵 SampleBank 结构</div>
+    <table>
+      <tr><th>路径</th><th>说明</th></tr>
+      <tr>
+        <td class="field-name">samples/{inst}/{note}_{vel}.wav</td>
+        <td class="field-desc">如 <code>samples/drum/snare_f.wav</code>、<code>samples/keys/C4_mp.wav</code></td>
+      </tr>
+      <tr>
+        <td class="field-name">力度档</td>
+        <td class="field-desc">ppp / pp / mp / f / ff 五档，由 velocity [0,1] 线性映射到档位</td>
+      </tr>
+      <tr>
+        <td class="field-name">预加载</td>
+        <td class="field-desc">所有 WAV 在启动时解码为 float32 NumPy 数组，存入内存。禁止在音频回调中读取磁盘。</td>
+      </tr>
+      <tr>
+        <td class="field-name">推荐来源</td>
+        <td class="field-desc">鼓: Salamander Drumkit (CC0) · 钢琴: Salamander Grand Piano · 弦乐: VSCO-2 Community Edition</td>
+      </tr>
+    </table>
+  </div>
+
+  <h3>音频回调（实时线程）</h3>
+  <pre>
+    <div class="pre-header"><span class="pre-lang">python</span><span class="pre-file">audio_engine.py</span></div>
+    <code><span class="cm"># event_queue: LockFreeRingBuffer（由触发引擎写入，音频回调读出）</span>
+<span class="cm"># dsp_params:  原子浮点数组（由质量引擎写入，音频回调读出）</span>
+
+<span class="kw">def</span> <span class="fn">audio_callback</span>(outdata: np.ndarray, frames: <span class="ty">int</span>,
+                    time_info, status):
+    <span class="cm">"""
+    实时线程规则：
+    - 禁止 Python 对象分配（用预分配缓冲区）
+    - 禁止锁（用无锁数据结构）
+    - 禁止磁盘/网络 IO
+    - 禁止 GC 可能触发的操作
+    """</span>
+    outdata[:] = <span class="num">0.0</span>   <span class="cm"># 清空输出缓冲</span>
+
+    <span class="cm"># 1. 消费触发事件队列</span>
+    <span class="kw">while</span> <span class="kw">not</span> event_queue.empty():
+        ev: <span class="ty">AudioEvent</span> = event_queue.pop_nowait()
+        voice_pool.<span class="fn">activate</span>(
+            sample     = sample_bank[ev.sample_id],
+            velocity   = ev.velocity,
+            start_pos  = <span class="num">0</span>,
+        )
+
+    <span class="cm"># 2. 混合所有活跃 Voice</span>
+    mix = scratch_buf   <span class="cm"># 预分配的临时缓冲</span>
+    mix[:] = <span class="num">0.0</span>
+    <span class="kw">for</span> voice <span class="kw">in</span> voice_pool.active:
+        n = <span class="built-in">min</span>(frames, voice.remaining)
+        mix[:n] += voice.data[voice.pos : voice.pos+n] * voice.gain
+        voice.pos += n
+        <span class="kw">if</span> voice.remaining <= <span class="num">0</span>:
+            voice_pool.<span class="fn">deactivate</span>(voice)
+
+    <span class="cm"># 3. DSP 处理（质量引擎写入的参数）</span>
+    q = dsp_params.quality      <span class="cm"># [0,1]，原子读</span>
+    mix = <span class="fn">apply_distortion</span>(mix, drive=<span class="fn">quality_to_drive</span>(q))
+    mix = <span class="fn">apply_pitch_shift</span>(mix, cents=<span class="fn">quality_to_detune</span>(q))
+    mix = <span class="fn">apply_reverb_wet</span>(mix, wet=dsp_params.reverb_wet)
+
+    outdata[:, <span class="num">0</span>] = mix
+    outdata[:, <span class="num">1</span>] = mix
+
+<span class="cm"># DSP 参数映射（quality [0,1] → DSP 参数）</span>
+<span class="kw">def</span> <span class="fn">quality_to_drive</span>(q: <span class="ty">float</span>) -> <span class="ty">float</span>:
+    <span class="cm"># q=1.0 → drive=0 (clean), q=0 → drive=0.8 (heavy distortion)</span>
+    <span class="kw">return</span> (<span class="num">1.0</span> - q) ** <span class="num">2</span> * <span class="num">0.8</span>
+
+<span class="kw">def</span> <span class="fn">quality_to_detune</span>(q: <span class="ty">float</span>) -> <span class="ty">float</span>:
+    <span class="cm"># q=1.0 → 0 cents, q=0 → ±40 cents (音调偏移)</span>
+    <span class="kw">import</span> random
+    <span class="kw">return</span> (<span class="num">1.0</span> - q) * <span class="num">40</span> * (random.random() * <span class="num">2</span> - <span class="num">1</span>)</code>
+  </pre>
+</section>
+
+<!-- 09 QUALITY ───────────────────────────────────────── -->
+<section class="doc-section" id="quality">
+  <div class="sec-id">09</div>
+  <h2>音质调制引擎</h2>
+  <div class="mod-badge">模块 <em>QualityEngine</em> · 消费 MatchResult · 写入 DSPParams</div>
+
+  <p>QualityEngine 将 ScriptRuntime 输出的 MatchResult（每次触发的偏差评分）平滑为连续的音质参数，驱动 DSP 调制。设计原则：质量变化有惯性，防止音色突变造成不适。</p>
+
+  <pre>
+    <div class="pre-header"><span class="pre-lang">python</span><span class="pre-file">quality_engine.py</span></div>
+    <code><span class="kw">class</span> <span class="ty">QualityEngine</span>:
+    WEIGHTS = {
+        <span class="str">'percussion'</span>: <span class="num">0.40</span>,
+        <span class="str">'keyboard'</span>:   <span class="num">0.35</span>,
+        <span class="str">'strings'</span>:    <span class="num">0.25</span>,
+    }
+    <span class="cm"># Miss 惩罚系数（比 Bad 更重）</span>
+    MISS_SCORE = <span class="num">0.0</span>
+
+    <span class="kw">def</span> <span class="fn">__init__</span>(<span class="dec">self</span>, tau_ms: <span class="ty">float</span> = <span class="num">300</span>):
+        <span class="dec">self</span>.tau    = tau_ms / <span class="num">1000</span>    <span class="cm"># 平滑时间常数 τ</span>
+        <span class="dec">self</span>.scores = {k: <span class="num">1.0</span> <span class="kw">for</span> k <span class="kw">in</span> <span class="dec">self</span>.WEIGHTS}  <span class="cm"># 各乐器瞬时质量</span>
+        <span class="dec">self</span>.global_q = <span class="num">1.0</span>           <span class="cm"># 全局平滑质量 [0,1]</span>
+        <span class="dec">self</span>.dsp      = <span class="ty">DSPParams</span>()   <span class="cm"># 原子参数对象，音频回调读取</span>
+        <span class="dec">self</span>.last_ts  = time.perf_counter()
+
+    <span class="kw">def</span> <span class="fn">on_match</span>(<span class="dec">self</span>, result: <span class="ty">MatchResult</span>):
+        <span class="cm">"""收到一个匹配结果，更新对应乐器的质量分"""</span>
+        inst = result.script_event.instrument_type
+        <span class="dec">self</span>.scores[inst] = result.score       <span class="cm"># 瞬时更新</span>
+
+    <span class="kw">def</span> <span class="fn">on_miss</span>(<span class="dec">self</span>, miss: <span class="ty">MissEvent</span>):
+        inst = miss.script_event.instrument_type
+        <span class="dec">self</span>.scores[inst] = <span class="dec">self</span>.MISS_SCORE
+
+    <span class="kw">def</span> <span class="fn">tick</span>(<span class="dec">self</span>, now: <span class="ty">float</span>):
+        <span class="cm">"""每帧调用，用指数移动平均平滑质量分"""</span>
+        dt = now - <span class="dec">self</span>.last_ts
+        <span class="dec">self</span>.last_ts = now
+
+        <span class="cm"># 加权合并各乐器质量</span>
+        target_q = <span class="built-in">sum</span>(
+            <span class="dec">self</span>.scores[inst] * weight
+            <span class="kw">for</span> inst, weight <span class="kw">in</span> <span class="dec">self</span>.WEIGHTS.items()
+        )
+
+        <span class="cm"># 指数移动平均（τ 控制平滑速度）</span>
+        alpha = <span class="num">1.0</span> - np.exp(-dt / <span class="dec">self</span>.tau)
+        <span class="dec">self</span>.global_q += alpha * (target_q - <span class="dec">self</span>.global_q)
+
+        <span class="cm"># 恢复速度（质量随时间缓慢恢复，鼓励连续演奏）</span>
+        recovery = <span class="num">0.02</span> * dt   <span class="cm"># 每秒恢复 0.02</span>
+        <span class="kw">for</span> inst <span class="kw">in</span> <span class="dec">self</span>.scores:
+            <span class="dec">self</span>.scores[inst] = <span class="built-in">min</span>(<span class="num">1.0</span>, <span class="dec">self</span>.scores[inst] + recovery)
+
+        <span class="cm"># 写入 DSP 参数（原子写，音频回调读）</span>
+        q = <span class="dec">self</span>.global_q
+        <span class="dec">self</span>.dsp.quality    = q
+        <span class="dec">self</span>.dsp.reverb_wet = <span class="num">0.15</span> + (<span class="num">1.0</span> - q) * <span class="num">0.30</span>  <span class="cm"># 越差混响越重（掩蔽失真）</span>
+        <span class="dec">self</span>.dsp.chorus_wet = (<span class="num">1.0</span> - q) * <span class="num">0.25</span>         <span class="cm"># 失谐感</span>
+
+        <span class="cm"># 协作加成检测（全体 Good+ → 触发共鸣事件）</span>
+        <span class="kw">if</span> <span class="built-in">all</span>(s >= <span class="num">0.65</span> <span class="kw">for</span> s <span class="kw">in</span> <span class="dec">self</span>.scores.values()):
+            <span class="dec">self</span>.dsp.synergy_glow = <span class="kw">True</span></code>
+  </pre>
+</section>
+
+<!-- 10 MULTIPLAYER ───────────────────────────────────── -->
+<section class="doc-section" id="multiplayer">
+  <div class="sec-id">10</div>
+  <h2>多人协议</h2>
+  <div class="mod-badge">协议 <em>WebSocket JSON-over-binary</em> · 服务端 Python asyncio</div>
+
+  <p>多人模式采用<strong>中心服务端架构</strong>：每个客户端发送自己的触发事件和姿态关键帧到服务端，服务端运行 ScriptRuntime 和 QualityEngine 的权威副本，再将统一的音质参数和时间戳广播给所有客户端。这避免了各客户端音质不同步的问题。</p>
+
+  <h3>消息协议</h3>
+
+  <div class="proto-msg">
+    <div class="proto-msg-header">
+      <span class="msg-type msg-c2s">C→S</span>
+      <span class="msg-name">TRIGGER_EVENT</span>
+      <span class="msg-freq">每次触发，约 1~5 Hz</span>
+    </div>
+    <div class="proto-msg-body">
+      <span style="color:var(--cyan)">limb_id</span>: <span style="color:var(--green)">"left_wrist"</span><br>
+      <span style="color:var(--cyan)">zone_id</span>: <span style="color:var(--green)">"drum.snare"</span><br>
+      <span style="color:var(--cyan)">velocity</span>: <span style="color:var(--amber)">0.72</span> <span style="color:var(--mute)">// [0,1]</span><br>
+      <span style="color:var(--cyan)">ts_client_ns</span>: <span style="color:var(--amber)">1735000000123456789</span> <span style="color:var(--mute)">// 客户端时间戳</span><br>
+      <span style="color:var(--cyan)">session_id</span>: <span style="color:var(--green)">"sess_abc123"</span>
+    </div>
+  </div>
+
+  <div class="proto-msg">
+    <div class="proto-msg-header">
+      <span class="msg-type msg-c2s">C→S</span>
+      <span class="msg-name">POSE_KEYFRAME</span>
+      <span class="msg-freq">每秒 5 帧（关键帧压缩）</span>
+    </div>
+    <div class="proto-msg-body">
+      <span style="color:var(--cyan)">player_id</span>: <span style="color:var(--green)">"p2"</span><br>
+      <span style="color:var(--cyan)">landmarks</span>: <span style="color:var(--purple)">[float32 × 33 × 3]</span> <span style="color:var(--mute)">// 只含归一化坐标，已压缩为 binary</span><br>
+      <span style="color:var(--cyan)">ts_client_ns</span>: <span style="color:var(--amber)">1735000000456789012</span>
+    </div>
+  </div>
+
+  <div class="proto-msg">
+    <div class="proto-msg-header">
+      <span class="msg-type msg-s2c">S→C</span>
+      <span class="msg-name">QUALITY_UPDATE</span>
+      <span class="msg-freq">每 50ms（20Hz）</span>
+    </div>
+    <div class="proto-msg-body">
+      <span style="color:var(--cyan)">global_quality</span>: <span style="color:var(--amber)">0.83</span><br>
+      <span style="color:var(--cyan)">per_instrument</span>: <span style="color:var(--purple)">{ percussion: 0.90, keyboard: 0.78, strings: 0.82 }</span><br>
+      <span style="color:var(--cyan)">synergy</span>: <span style="color:var(--amber)">false</span><br>
+      <span style="color:var(--cyan)">server_ts_ns</span>: <span style="color:var(--amber)">1735000000500000000</span>
+    </div>
+  </div>
+
+  <div class="proto-msg">
+    <div class="proto-msg-header">
+      <span class="msg-type msg-s2c">S→C</span>
+      <span class="msg-name">REMOTE_TRIGGER</span>
+      <span class="msg-freq">每次远端玩家触发</span>
+    </div>
+    <div class="proto-msg-body">
+      <span style="color:var(--cyan)">player_id</span>: <span style="color:var(--green)">"p2"</span><br>
+      <span style="color:var(--cyan)">zone_id</span>: <span style="color:var(--green)">"key.mid"</span><br>
+      <span style="color:var(--cyan)">velocity</span>: <span style="color:var(--amber)">0.55</span><br>
+      <span style="color:var(--cyan)">score</span>: <span style="color:var(--amber)">0.88</span> <span style="color:var(--mute)">// 服务端判定结果</span><br>
+      <span style="color:var(--cyan)">adjusted_ts_ns</span>: <span style="color:var(--amber)">1735000000600000000</span> <span style="color:var(--mute)">// 时钟同步后的时间戳</span>
+    </div>
+  </div>
+
+  <div class="callout cyan">
+    <strong>时钟同步：</strong>使用 NTP 风格的往返时间测量（RTT/2）估算客户端时钟偏移量。
+    服务端在收到 TRIGGER_EVENT 时将 <code>ts_client_ns</code> 修正为服务器时间再进行脚本匹配。
+    客户端本地延迟补偿：收到 REMOTE_TRIGGER 后，根据 <code>adjusted_ts_ns</code> 将远端音频安排在本地时间线上的正确位置播放。
+  </div>
+</section>
+
+<!-- 11 MOTION SCRIPT FORMAT ──────────────────────────── -->
+<section class="doc-section" id="motion-script">
+  <div class="sec-id">11</div>
+  <h2>动作脚本格式规范</h2>
+  <div class="mod-badge">格式 <em>JSON · .airbeat 扩展名</em> · 版本化</div>
+
+  <h3>完整结构</h3>
+  <pre>
+    <div class="pre-header"><span class="pre-lang">json</span><span class="pre-file">example.airbeat</span></div>
+    <code>{
+  <span class="str">"version"</span>:     <span class="str">"1.0"</span>,
+  <span class="str">"id"</span>:          <span class="str">"script_abc123"</span>,
+  <span class="str">"title"</span>:       <span class="str">"夜空中最亮的星 · 前奏"</span>,
+  <span class="str">"author"</span>:      <span class="str">"official"</span>,
+  <span class="str">"bpm"</span>:         <span class="num">92</span>,
+  <span class="str">"key"</span>:         <span class="str">"G"</span>,
+  <span class="str">"scale"</span>:       <span class="str">"pentatonic"</span>,        <span class="cm">// natural | pentatonic | chromatic</span>
+  <span class="str">"duration_s"</span>:  <span class="num">180.0</span>,
+  <span class="str">"difficulty"</span>:  <span class="num">2</span>,                  <span class="cm">// 1-5</span>
+  <span class="str">"roles"</span>: [
+    { <span class="str">"id"</span>: <span class="str">"drum"</span>,    <span class="str">"instrument"</span>: <span class="str">"percussion"</span>, <span class="str">"required"</span>: <span class="kw">true</span>  },
+    { <span class="str">"id"</span>: <span class="str">"keys"</span>,    <span class="str">"instrument"</span>: <span class="str">"keyboard"</span>,   <span class="str">"required"</span>: <span class="kw">true</span>  },
+    { <span class="str">"id"</span>: <span class="str">"strings"</span>, <span class="str">"instrument"</span>: <span class="str">"strings"</span>,    <span class="str">"required"</span>: <span class="kw">false</span> }
+  ],
+  <span class="str">"events"</span>: [
+    {
+      <span class="str">"t"</span>:             <span class="num">0.000</span>,          <span class="cm">// 绝对时间（秒）</span>
+      <span class="str">"role"</span>:          <span class="str">"drum"</span>,
+      <span class="str">"type"</span>:          <span class="str">"hit"</span>,          <span class="cm">// hit | hold | bow_change | bow_sustain</span>
+      <span class="str">"target_zone"</span>:   <span class="str">"drum.hi-hat"</span>,
+      <span class="str">"velocity"</span>:      <span class="str">"mp"</span>,           <span class="cm">// ppp|pp|mp|f|ff  影响期望力度</span>
+      <span class="str">"window_ms"</span>:     <span class="num">80</span>,             <span class="cm">// 判定窗口半宽（±ms）</span>
+      <span class="str">"hold_ms"</span>:       <span class="kw">null</span>            <span class="cm">// hold 类型专用</span>
+    },
+    {
+      <span class="str">"t"</span>:             <span class="num">1.956</span>,
+      <span class="str">"role"</span>:          <span class="str">"strings"</span>,
+      <span class="str">"type"</span>:          <span class="str">"bow_change"</span>,   <span class="cm">// 换弓事件</span>
+      <span class="str">"target_zone"</span>:   <span class="str">"str.mid"</span>,      <span class="cm">// 左手目标音区</span>
+      <span class="str">"bow_dir"</span>:       <span class="str">"down"</span>,         <span class="cm">// down | up</span>
+      <span class="str">"bow_speed"</span>:     <span class="str">"slow"</span>,         <span class="cm">// slow | medium | fast</span>
+      <span class="str">"window_ms"</span>:     <span class="num">120</span>
+    },
+    {
+      <span class="str">"t"</span>:             <span class="num">2.608</span>,
+      <span class="str">"role"</span>:          <span class="str">"keys"</span>,
+      <span class="str">"type"</span>:          <span class="str">"hold"</span>,
+      <span class="str">"target_zone"</span>:   <span class="str">"key.high"</span>,
+      <span class="str">"hold_ms"</span>:       <span class="num">500</span>,
+      <span class="str">"velocity"</span>:      <span class="str">"f"</span>,
+      <span class="str">"window_ms"</span>:     <span class="num">80</span>
+    }
+  ]
+}</code>
+  </pre>
+</section>
+
+<!-- 12 DATA MODELS ───────────────────────────────────── -->
+<section class="doc-section" id="data-models">
+  <div class="sec-id">12</div>
+  <h2>核心数据模型</h2>
+
+  <h3>FrameData</h3>
+  <div class="schema">
+    <div class="schema-header">📦 FrameData — 每帧检测输出</div>
+    <table>
+      <tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr>
+      <tr><td class="field-name">ts_ns</td><td class="field-type">int</td><td class="field-required">✕</td><td class="field-desc">帧时间戳（单调时钟，纳秒）</td></tr>
+      <tr><td class="field-name">landmarks</td><td class="field-type">dict[int, Vec3]</td><td class="field-required">✕</td><td class="field-desc">归一化坐标，键为 MediaPipe 关键点索引</td></tr>
+      <tr><td class="field-name">velocities</td><td class="field-type">dict[int, Vec3]</td><td class="field-optional">opt</td><td class="field-desc">关键点速度向量（归一化坐标/秒）</td></tr>
+      <tr><td class="field-name">accelerations</td><td class="field-type">dict[int, Vec3]</td><td class="field-optional">opt</td><td class="field-desc">关键点加速度向量</td></tr>
+      <tr><td class="field-name">trunk_len</td><td class="field-type">float</td><td class="field-required">✕</td><td class="field-desc">当前帧躯干长度（屏幕坐标，用于复原实际尺度）</td></tr>
+    </table>
+  </div>
+
+  <h3>TriggerEvent</h3>
+  <div class="schema">
+    <div class="schema-header">📦 TriggerEvent — 肢体触发事件</div>
+    <table>
+      <tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr>
+      <tr><td class="field-name">limb_id</td><td class="field-type">string</td><td class="field-required">✕</td><td class="field-desc">触发肢体标识，如 "left_wrist"、"right_ankle"</td></tr>
+      <tr><td class="field-name">ts_s</td><td class="field-type">float</td><td class="field-required">✕</td><td class="field-desc">触发时刻（秒，单调时钟）</td></tr>
+      <tr><td class="field-name">velocity</td><td class="field-type">float [0,1]</td><td class="field-required">✕</td><td class="field-desc">归一化速度，用于力度映射</td></tr>
+      <tr><td class="field-name">instrument_type</td><td class="field-type">string</td><td class="field-required">✕</td><td class="field-desc">"percussion" | "keyboard" | "strings"</td></tr>
+      <tr><td class="field-name">player_role</td><td class="field-type">string</td><td class="field-required">✕</td><td class="field-desc">玩家角色 ID，对应脚本中的 role.id</td></tr>
+    </table>
+  </div>
+
+  <h3>MatchResult</h3>
+  <div class="schema">
+    <div class="schema-header">📦 MatchResult — 脚本匹配结果</div>
+    <table>
+      <tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr>
+      <tr><td class="field-name">script_event</td><td class="field-type">ScriptEvent</td><td class="field-required">✕</td><td class="field-desc">被匹配到的脚本事件</td></tr>
+      <tr><td class="field-name">trigger_event</td><td class="field-type">TriggerEvent</td><td class="field-required">✕</td><td class="field-desc">玩家产生的触发事件</td></tr>
+      <tr><td class="field-name">time_delta_ms</td><td class="field-type">float</td><td class="field-required">✕</td><td class="field-desc">时间偏差（毫秒），正=晚了，负=早了</td></tr>
+      <tr><td class="field-name">zone_id</td><td class="field-type">string</td><td class="field-required">✕</td><td class="field-desc">实际触发的区域 ID</td></tr>
+      <tr><td class="field-name">velocity</td><td class="field-type">float [0,1]</td><td class="field-required">✕</td><td class="field-desc">实际触发力度</td></tr>
+      <tr><td class="field-name">score</td><td class="field-type">float [0,1]</td><td class="field-required">✕</td><td class="field-desc">综合评分 = 时间得分×0.7 + 区域得分×0.3</td></tr>
+    </table>
+  </div>
+
+  <h3>DSPParams</h3>
+  <div class="schema">
+    <div class="schema-header">📦 DSPParams — 实时音频调制参数（音频回调读取）</div>
+    <table>
+      <tr><th>字段</th><th>类型</th><th>范围</th><th>说明</th></tr>
+      <tr><td class="field-name">quality</td><td class="field-type">float</td><td class="field-range">[0,1]</td><td class="field-desc">全局音质分，1=完美，0=崩溃</td></tr>
+      <tr><td class="field-name">reverb_wet</td><td class="field-type">float</td><td class="field-range">[0.1, 0.5]</td><td class="field-desc">混响湿度，质量越低越大</td></tr>
+      <tr><td class="field-name">chorus_wet</td><td class="field-type">float</td><td class="field-range">[0, 0.3]</td><td class="field-desc">合唱/失谐效果，质量越低越明显</td></tr>
+      <tr><td class="field-name">distortion_drive</td><td class="field-type">float</td><td class="field-range">[0, 0.8]</td><td class="field-desc">失真增益，质量极低时触发</td></tr>
+      <tr><td class="field-name">pitch_detune_cents</td><td class="field-type">float</td><td class="field-range">[-40, 40]</td><td class="field-desc">音调偏移量（音分），随机扰动</td></tr>
+      <tr><td class="field-name">synergy_glow</td><td class="field-type">bool</td><td class="field-range">—</td><td class="field-desc">全体协作加成激活标志</td></tr>
+    </table>
+  </div>
+
+  <div class="callout green" style="margin-top:24px;">
+    <strong>下一步建议：</strong>基于本 TDD 的实现顺序建议——
+    (1) PoseDetector + CoordNormalizer（可单独测试，无需音频）→
+    (2) ZoneResolver + TriggerEngine（接假数据验证延迟）→
+    (3) AudioEngine（接硬编码触发测试音色）→
+    (4) ScriptRuntime + QualityEngine（完整单人关卡）→
+    (5) 多人协议（最后集成）。
+    每个阶段都有独立的可测试产物，避免集成地狱。
+  </div>
+</section>
+
+</main>
+</div>
+
+<script>
+// Sidebar active link on scroll
+const sections = document.querySelectorAll('section[id]');
+const links    = document.querySelectorAll('.aside-link');
+
+const io = new IntersectionObserver(entries => {
+  entries.forEach(e => {
+    if (e.isIntersecting) {
+      links.forEach(l => l.classList.remove('active'));
+      const active = document.querySelector(`.aside-link[href="#${e.target.id}"]`);
+      if (active) active.classList.add('active');
+    }
+  });
+}, { rootMargin: '-40% 0px -55% 0px' });
+
+sections.forEach(s => io.observe(s));
+</script>
+</body>
+</html>

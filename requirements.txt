@@ -1,0 +1,12 @@
+# AIRBEAT Spike v1.0 — 依赖清单
+# pip install -r requirements.txt
+
+mediapipe>=0.10.0
+opencv-python>=4.8.0
+numpy>=1.24.0
+sounddevice>=0.4.6
+
+# 可选（低延迟音频驱动）
+# Windows: 安装 ASIO4ALL 后 sounddevice 自动使用
+# macOS:   CoreAudio 原生支持，无需额外安装
+# Linux:   sudo apt install libasound2-dev portaudio19-dev

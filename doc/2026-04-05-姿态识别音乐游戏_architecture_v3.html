@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AIRBEAT · 核心玩法设计文档</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=Inter:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg:       #07090f;
+  --surface:  #0d1018;
+  --card:     #131720;
+  --card2:    #181d28;
+  --border:   rgba(255,255,255,0.06);
+  --border2:  rgba(255,255,255,0.11);
+
+  --drum:  #ff6b35;
+  --key:   #4ec9ff;
+  --str:   #a78bfa;
+  --good:  #34d399;
+  --warn:  #fbbf24;
+  --bad:   #f87171;
+
+  --text:     #dde1ec;
+  --dim:      #6b7599;
+  --mute:     #363d52;
+
+  --font-h:  'Syne', sans-serif;
+  --font-b:  'Inter', sans-serif;
+  --font-m:  'JetBrains Mono', monospace;
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+html { scroll-behavior:smooth; }
+body {
+  font-family: var(--font-b);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.75;
+  overflow-x: hidden;
+}
+::-webkit-scrollbar { width:3px; }
+::-webkit-scrollbar-thumb { background: var(--key); }
+
+/* NAV */
+nav {
+  position:fixed; inset:0 0 auto 0; z-index:100;
+  display:flex; align-items:center; gap:8px; padding:14px 40px;
+  background:rgba(7,9,15,0.9); backdrop-filter:blur(16px);
+  border-bottom:1px solid var(--border);
+}
+.logo { font-family:var(--font-h); font-weight:800; font-size:17px; letter-spacing:.1em; color:var(--text); text-transform:uppercase; margin-right:16px; }
+.logo em { color:var(--key); font-style:normal; }
+.nav-pill {
+  padding:4px 14px; border-radius:100px; border:1px solid var(--border2);
+  font-size:11px; font-weight:500; color:var(--dim); text-decoration:none;
+  transition:.15s; letter-spacing:.04em; text-transform:uppercase;
+}
+.nav-pill:hover { border-color:var(--key); color:var(--key); }
+.nav-pill.drum { border-color:rgba(255,107,53,.3); color:var(--drum); }
+.nav-pill.key  { border-color:rgba(78,201,255,.3); color:var(--key); }
+.nav-pill.str  { border-color:rgba(167,139,250,.3); color:var(--str); }
+
+/* LAYOUT */
+.page { max-width:1100px; margin:0 auto; padding:100px 40px 80px; }
+.page + .page { padding-top:0; }
+
+/* SECTION HEADER */
+.sec-eyebrow {
+  font-family:var(--font-m); font-size:10px; font-weight:500;
+  letter-spacing:.2em; text-transform:uppercase; color:var(--dim);
+  margin-bottom:10px; display:flex; align-items:center; gap:8px;
+}
+.sec-eyebrow span { color:var(--key); }
+h2 {
+  font-family:var(--font-h); font-size:clamp(28px,4vw,46px); font-weight:800;
+  line-height:1.1; margin-bottom:40px; letter-spacing:-.01em;
+}
+h3 { font-family:var(--font-h); font-size:18px; font-weight:700; margin-bottom:10px; line-height:1.3; }
+h4 { font-family:var(--font-h); font-size:14px; font-weight:700; margin-bottom:6px; color:var(--text); }
+
+/* HERO */
+#hero {
+  min-height:90vh; display:flex; flex-direction:column; justify-content:center;
+  position:relative; overflow:hidden;
+}
+.hero-bg {
+  position:absolute; inset:0; pointer-events:none;
+  background:
+    radial-gradient(ellipse 700px 400px at 10% 50%, rgba(255,107,53,.07) 0%, transparent 70%),
+    radial-gradient(ellipse 500px 500px at 85% 30%, rgba(78,201,255,.07) 0%, transparent 70%),
+    radial-gradient(ellipse 400px 300px at 50% 85%, rgba(167,139,250,.06) 0%, transparent 70%);
+}
+.hero-content { position:relative; z-index:1; }
+.hero-badge {
+  display:inline-flex; align-items:center; gap:8px;
+  background:rgba(78,201,255,.07); border:1px solid rgba(78,201,255,.2);
+  border-radius:100px; padding:5px 14px; margin-bottom:24px;
+  font-family:var(--font-m); font-size:11px; color:var(--key); letter-spacing:.12em; text-transform:uppercase;
+}
+.hero-title {
+  font-family:var(--font-h); font-size:clamp(44px,8vw,90px);
+  font-weight:800; line-height:.95; letter-spacing:-.025em; margin-bottom:24px;
+}
+.hero-title .line1 { color:var(--text); display:block; }
+.hero-title .line2 { display:block; background:linear-gradient(110deg, var(--drum) 0%, var(--key) 50%, var(--str) 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text; }
+.hero-desc { font-size:17px; color:var(--dim); max-width:580px; line-height:1.7; margin-bottom:48px; font-weight:300; }
+.hero-desc strong { color:var(--text); font-weight:500; }
+
+.trio {
+  display:flex; gap:24px; flex-wrap:wrap;
+}
+.trio-card {
+  flex:1; min-width:200px; padding:20px 22px;
+  border-radius:14px; border:1px solid;
+  display:flex; align-items:center; gap:14px;
+}
+.trio-card.drum { border-color:rgba(255,107,53,.25); background:rgba(255,107,53,.05); }
+.trio-card.key  { border-color:rgba(78,201,255,.2);  background:rgba(78,201,255,.05); }
+.trio-card.str  { border-color:rgba(167,139,250,.2); background:rgba(167,139,250,.05); }
+.trio-icon { font-size:28px; flex-shrink:0; }
+.trio-name { font-family:var(--font-h); font-size:16px; font-weight:700; }
+.trio-role { font-size:12px; }
+.trio-card.drum .trio-role { color:var(--drum); }
+.trio-card.key  .trio-role { color:var(--key); }
+.trio-card.str  .trio-role { color:var(--str); }
+
+/* DIVIDER */
+.divider { width:100%; height:1px; background:linear-gradient(90deg,transparent,var(--border),transparent); margin:20px 0; }
+
+/* PHILOSOPHY BOX */
+.philosophy {
+  background:var(--card); border:1px solid var(--border2); border-radius:18px;
+  padding:36px 40px; margin-bottom:56px; position:relative; overflow:hidden;
+}
+.philosophy::before {
+  content:''; position:absolute; top:-40px; right:-40px;
+  width:200px; height:200px; border-radius:50%;
+  background:radial-gradient(circle, rgba(78,201,255,.06), transparent 70%);
+}
+.philosophy-row { display:grid; grid-template-columns:1fr 1fr; gap:32px; margin-top:24px; }
+.phi-item { display:flex; gap:14px; }
+.phi-dot { width:6px; height:6px; border-radius:50%; flex-shrink:0; margin-top:8px; }
+.phi-dot.green { background:var(--good); box-shadow:0 0 8px var(--good); }
+.phi-dot.red   { background:var(--bad);  box-shadow:0 0 8px var(--bad); }
+.phi-text strong { display:block; font-size:14px; font-weight:600; margin-bottom:3px; }
+.phi-text p { font-size:13px; color:var(--dim); line-height:1.6; }
+
+/* INSTRUMENT CARDS */
+.inst-section {
+  border-radius:20px; border:1px solid; overflow:hidden; margin-bottom:28px;
+}
+.inst-section.drum { border-color:rgba(255,107,53,.2); }
+.inst-section.key  { border-color:rgba(78,201,255,.18); }
+.inst-section.str  { border-color:rgba(167,139,250,.18); }
+
+.inst-header {
+  padding:28px 32px; display:flex; align-items:center; gap:20px; cursor:pointer;
+  user-select:none; transition:.15s;
+}
+.inst-section.drum .inst-header { background:rgba(255,107,53,.06); }
+.inst-section.key  .inst-header { background:rgba(78,201,255,.05); }
+.inst-section.str  .inst-header { background:rgba(167,139,250,.05); }
+.inst-header:hover { filter:brightness(1.15); }
+
+.inst-num {
+  font-family:var(--font-h); font-size:42px; font-weight:800; line-height:1; opacity:.18;
+  flex-shrink:0; width:48px;
+}
+.inst-info { flex:1; }
+.inst-name { font-family:var(--font-h); font-size:24px; font-weight:800; }
+.inst-section.drum .inst-name { color:var(--drum); }
+.inst-section.key  .inst-name { color:var(--key); }
+.inst-section.str  .inst-name { color:var(--str); }
+.inst-tagline { font-size:13px; color:var(--dim); margin-top:3px; }
+.inst-expand { font-size:20px; color:var(--dim); transition:.2s; }
+.inst-section.open .inst-expand { transform:rotate(90deg); }
+
+.inst-body { display:none; padding:32px; border-top:1px solid var(--border); }
+.inst-section.open .inst-body { display:block; }
+
+.two-col { display:grid; grid-template-columns:1fr 1fr; gap:24px; margin-bottom:24px; }
+.three-col { display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-bottom:24px; }
+
+/* MINI CARDS */
+.mini-card {
+  background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:18px;
+}
+.mini-card h4 { font-size:13px; margin-bottom:10px; }
+.mini-card ul { list-style:none; }
+.mini-card ul li {
+  font-size:12px; color:var(--dim); padding:5px 0;
+  border-bottom:1px solid var(--border); display:flex; gap:8px; align-items:baseline;
+}
+.mini-card ul li:last-child { border-bottom:none; }
+.mini-card ul li::before { content:'·'; color:var(--key); flex-shrink:0; }
+
+.body-map {
+  background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:20px;
+  font-family:var(--font-m); font-size:11px; line-height:1.9; color:var(--dim);
+}
+.body-map .bm-title { color:var(--text); font-size:12px; font-weight:600; margin-bottom:10px; letter-spacing:.06em; }
+.body-map .zone { display:flex; gap:10px; align-items:center; }
+.zone-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+.zone-label { color:var(--text); min-width:120px; }
+.zone-sound { color:var(--dim); }
+.zone-sound em { font-style:normal; font-size:10px; padding:1px 6px; border-radius:4px; margin-left:6px; }
+.drum-color { background:var(--drum); }
+.key-color  { background:var(--key); }
+.str-color  { background:var(--str); }
+
+/* QUALITY SYSTEM */
+.quality-bar-section {
+  background:var(--card); border:1px solid var(--border); border-radius:16px; padding:28px; margin-bottom:20px;
+}
+.q-row { display:flex; align-items:center; gap:16px; margin-bottom:12px; }
+.q-row:last-child { margin-bottom:0; }
+.q-label { font-size:12px; width:90px; flex-shrink:0; font-family:var(--font-m); }
+.q-bar-bg { flex:1; height:32px; background:rgba(255,255,255,.04); border-radius:6px; overflow:hidden; position:relative; }
+.q-bar { height:100%; border-radius:6px; display:flex; align-items:center; padding:0 14px; font-family:var(--font-m); font-size:11px; font-weight:600; color:#000; transition:width 1.2s cubic-bezier(.16,1,.3,1); }
+.q-perfect { background:linear-gradient(90deg, #34d399, #10b981); }
+.q-good    { background:linear-gradient(90deg, #60a5fa, #34d399); }
+.q-ok      { background:linear-gradient(90deg, #fbbf24, #60a5fa); }
+.q-bad     { background:linear-gradient(90deg, #f87171, #fbbf24); }
+.q-awful   { background:linear-gradient(90deg, #7f1d1d, #f87171); color:#fff; }
+.q-desc { font-size:12px; color:var(--dim); width:220px; flex-shrink:0; }
+
+/* ACTION SCRIPT */
+.script-block {
+  background:#070b14; border:1px solid var(--border); border-radius:12px;
+  padding:24px; font-family:var(--font-m); font-size:12px; line-height:2;
+  margin-bottom:20px; overflow-x:auto;
+}
+.script-block .comment { color:var(--mute); }
+.script-block .time    { color:var(--good); }
+.script-block .inst-d  { color:var(--drum); font-weight:600; }
+.script-block .inst-k  { color:var(--key);  font-weight:600; }
+.script-block .inst-s  { color:var(--str);  font-weight:600; }
+.script-block .param   { color:#e2c08d; }
+.script-block .value   { color:#a8ff3e; }
+.script-block .tolerance { color:var(--dim); font-size:11px; }
+
+/* DEVIATION TABLE */
+.dev-table { width:100%; border-collapse:collapse; font-size:13px; margin-top:16px; }
+.dev-table th {
+  font-family:var(--font-m); font-size:10px; font-weight:500; letter-spacing:.12em; text-transform:uppercase;
+  color:var(--dim); padding:10px 14px; border-bottom:1px solid var(--border); text-align:left;
+}
+.dev-table td { padding:13px 14px; border-bottom:1px solid var(--border); vertical-align:top; }
+.dev-table tr:last-child td { border-bottom:none; }
+.dev-table tr:hover td { background:rgba(255,255,255,.02); }
+.dev-table td:first-child { font-family:var(--font-m); font-size:11px; }
+.tag-perfect { background:rgba(52,211,153,.15); color:var(--good); border-radius:4px; padding:2px 8px; font-size:11px; }
+.tag-good    { background:rgba(96,165,250,.15);  color:#60a5fa;    border-radius:4px; padding:2px 8px; font-size:11px; }
+.tag-ok      { background:rgba(251,191,36,.12);  color:var(--warn); border-radius:4px; padding:2px 8px; font-size:11px; }
+.tag-bad     { background:rgba(248,113,113,.12); color:var(--bad);  border-radius:4px; padding:2px 8px; font-size:11px; }
+.tag-miss    { background:rgba(127,29,29,.25);   color:#fca5a5;     border-radius:4px; padding:2px 8px; font-size:11px; }
+.audio-fx { font-size:12px; color:var(--dim); line-height:1.5; }
+.audio-fx strong { color:var(--text); }
+
+/* CALLOUT */
+.callout {
+  border-left:2px solid; border-radius:0 10px 10px 0; padding:16px 20px;
+  font-size:13px; line-height:1.7; margin:24px 0;
+}
+.callout.blue  { border-color:var(--key);  background:rgba(78,201,255,.05);  }
+.callout.drum  { border-color:var(--drum); background:rgba(255,107,53,.05);  }
+.callout.str   { border-color:var(--str);  background:rgba(167,139,250,.05); }
+.callout.green { border-color:var(--good); background:rgba(52,211,153,.05);  }
+.callout strong { color:inherit; font-weight:600; }
+.callout.blue  strong { color:var(--key); }
+.callout.drum  strong { color:var(--drum); }
+.callout.str   strong { color:var(--str); }
+.callout.green strong { color:var(--good); }
+
+/* BOW DIAGRAM */
+.bow-diagram {
+  background:var(--surface); border:1px solid var(--border); border-radius:12px;
+  padding:22px; display:grid; grid-template-columns:1fr 1fr; gap:20px;
+}
+.bow-hand { }
+.bow-hand-title {
+  font-family:var(--font-m); font-size:11px; font-weight:600;
+  letter-spacing:.1em; text-transform:uppercase; margin-bottom:12px;
+}
+.bow-hand-title.right { color:var(--str); }
+.bow-hand-title.left  { color:var(--key); }
+.bow-zone {
+  display:flex; align-items:center; gap:10px; padding:8px 0;
+  border-bottom:1px solid var(--border); font-size:12px;
+}
+.bow-zone:last-child { border-bottom:none; }
+.bow-swatch { width:10px; height:24px; border-radius:3px; flex-shrink:0; }
+.bow-zone-label { color:var(--text); font-size:12px; min-width:80px; }
+.bow-zone-desc { color:var(--dim); font-size:11px; }
+
+/* COLLAB SYSTEM */
+.collab-grid { display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-top:20px; }
+.collab-card {
+  background:var(--card); border:1px solid var(--border); border-radius:14px; padding:22px;
+}
+.collab-card h4 { font-size:14px; margin-bottom:8px; }
+.collab-card p  { font-size:12px; color:var(--dim); line-height:1.6; }
+
+/* FUTURE MODE */
+.future-card {
+  background:linear-gradient(135deg, rgba(167,139,250,.06), rgba(78,201,255,.04));
+  border:1px solid rgba(167,139,250,.2); border-radius:18px; padding:36px;
+}
+.future-title { font-family:var(--font-h); font-size:28px; font-weight:800; margin-bottom:12px; }
+
+.tag-future {
+  display:inline-flex; align-items:center; gap:6px;
+  background:rgba(167,139,250,.1); border:1px solid rgba(167,139,250,.25);
+  border-radius:100px; padding:4px 12px; margin-bottom:16px;
+  font-family:var(--font-m); font-size:10px; color:var(--str); letter-spacing:.12em; text-transform:uppercase;
+}
+
+/* FOOTER */
+footer {
+  text-align:center; padding:40px; border-top:1px solid var(--border);
+  font-family:var(--font-m); font-size:11px; color:var(--mute);
+}
+
+/* REVEAL */
+.r { opacity:0; transform:translateY(20px); transition:opacity .5s ease, transform .5s ease; }
+.r.v { opacity:1; transform:none; }
+
+@media(max-width:800px){
+  .page { padding:80px 18px 60px; }
+  nav { padding:12px 18px; gap:6px; }
+  nav .nav-pill { display:none; }
+  .two-col, .three-col, .philosophy-row, .collab-grid, .trio { grid-template-columns:1fr; }
+  .q-desc { display:none; }
+}
+</style>
+</head>
+<body>
+
+<!-- NAV -->
+<nav>
+  <div class="logo">Air<em>Beat</em></div>
+  <a class="nav-pill" href="#philosophy">设计哲学</a>
+  <a class="nav-pill drum" href="#percussion">打击乐</a>
+  <a class="nav-pill key"  href="#keyboard">键盘乐</a>
+  <a class="nav-pill str"  href="#strings">弦乐</a>
+  <a class="nav-pill" href="#script">动作脚本</a>
+  <a class="nav-pill" href="#quality">音质引擎</a>
+  <a class="nav-pill" href="#future">即兴模式</a>
+</nav>
+
+<!-- HERO -->
+<div class="page" id="hero">
+  <div class="hero-bg"></div>
+  <div class="hero-content">
+    <div class="hero-badge">核心玩法设计文档 · GDD v2.0</div>
+    <h1 class="hero-title">
+      <span class="line1">让音乐好听，</span>
+      <span class="line2">就是你的分数</span>
+    </h1>
+    <p class="hero-desc">
+      AIRBEAT 不考核你有多快、多准——它考核你是否能和队友一起，
+      用身体演奏出一段<strong>真正好听的音乐</strong>。
+      你的每一个偏差，会直接让音乐变得更浑浊；你的每一次到位，
+      会让旋律更加清亮。
+    </p>
+    <div class="trio">
+      <div class="trio-card drum r">
+        <div class="trio-icon">🥁</div>
+        <div>
+          <div class="trio-name">打击乐</div>
+          <div class="trio-role">掌控节奏骨架</div>
+        </div>
+      </div>
+      <div class="trio-card key r">
+        <div class="trio-icon">🎹</div>
+        <div>
+          <div class="trio-name">键盘乐器</div>
+          <div class="trio-role">演奏旋律音高</div>
+        </div>
+      </div>
+      <div class="trio-card str r">
+        <div class="trio-icon">🎻</div>
+        <div>
+          <div class="trio-name">弦乐</div>
+          <div class="trio-role">塑造音乐线条</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- PHILOSOPHY -->
+<div class="page" id="philosophy">
+  <div class="sec-eyebrow"><span>//</span> 01 设计哲学</div>
+  <h2>一次根本性的翻转</h2>
+
+  <div class="philosophy r">
+    <p style="font-size:15px; color:var(--dim); max-width:680px; line-height:1.8;">
+      大多数音乐游戏将"操作精准"作为目标，把分数作为反馈。
+      AIRBEAT 的核心设计决策是：<strong style="color:var(--text)">用音乐本身的质量作为反馈，把好听作为目标。</strong>
+      数字分数完全退到后台——玩家直接听到自己的贡献是让整体音乐变好听了，还是变难听了。
+    </p>
+    <div class="philosophy-row">
+      <div class="phi-item">
+        <div class="phi-dot green"></div>
+        <div class="phi-text">
+          <strong>我们鼓励的</strong>
+          <p>感受节奏，用身体配合音乐；和队友默契配合；出错了也不要紧，调整回来继续演奏。</p>
+        </div>
+      </div>
+      <div class="phi-item">
+        <div class="phi-dot red"></div>
+        <div class="phi-text">
+          <strong>我们避免的</strong>
+          <p>为了数字高分死记硬背动作；一个失误就崩溃重来；玩完了全程只盯着得分栏。</p>
+        </div>
+      </div>
+      <div class="phi-item">
+        <div class="phi-dot green"></div>
+        <div class="phi-text">
+          <strong>评分的本质</strong>
+          <p>玩家的动作偏差，实时调制音频质量参数——时机偏差影响节奏感，位置偏差影响音准，力度偏差影响动态。</p>
+        </div>
+      </div>
+      <div class="phi-item">
+        <div class="phi-dot red"></div>
+        <div class="phi-text">
+          <strong>我们不做的</strong>
+          <p>强制要求演奏速度；要求玩家记谱；一个人失败就让整首曲子停止；完美分数门控内容解锁。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="callout blue r">
+    <strong>关于"动作脚本"这个命名：</strong>
+    传统游戏叫"谱面"（Note Chart），AIRBEAT 叫"动作脚本"（Motion Script）。
+    前者是音符序列，后者是身体动作序列——本质不同。
+    脚本规定的是：哪个身体部位、在什么时候、移动到哪个空间区域、以什么速度运动。
+    音乐是这些动作序列的可听化结果，而不是需要被"复现"的既定答案。
+  </div>
+</div>
+
+<!-- PERCUSSION -->
+<div class="page" id="percussion">
+  <div class="sec-eyebrow"><span>//</span> 02 乐器设计 · 打击乐</div>
+  <h2>节奏骨架</h2>
+
+  <div class="inst-section drum open r">
+    <div class="inst-header" onclick="toggle(this)">
+      <div class="inst-num">01</div>
+      <div class="inst-info">
+        <div class="inst-name">打击乐器</div>
+        <div class="inst-tagline">空间分区 · 力度识别 · 节奏驱动 · 架子鼓 / 打击乐组合</div>
+      </div>
+      <div class="inst-expand">›</div>
+    </div>
+    <div class="inst-body">
+
+      <div class="callout drum">
+        <strong>核心交互逻辑：</strong>
+        空间 = 乐器种类；速度 = 力度。用户不需要记忆按键，只需要用直觉判断"往哪儿打"和"打多用力"。
+        动作脚本规定的是时间窗口和目标区域，在窗口内、在区域内击打，得到干净的鼓声；偏离越多，声音越浑浊。
+      </div>
+
+      <div class="two-col">
+        <!-- 空间分区 -->
+        <div class="body-map r">
+          <div class="bm-title">▸ 虚拟鼓面空间分区（以躯干为参照系）</div>
+          <div class="zone"><div class="zone-dot drum-color"></div><div class="zone-label">左手腕 · 高区</div><div class="zone-sound">叮叮镲 Crash<em>①</em></div></div>
+          <div class="zone"><div class="zone-dot drum-color"></div><div class="zone-label">右手腕 · 高区</div><div class="zone-sound">踩镲 Hi-hat open<em>②</em></div></div>
+          <div class="zone"><div class="zone-dot drum-color"></div><div class="zone-label">左手腕 · 中区</div><div class="zone-sound">军鼓 Snare<em>③</em></div></div>
+          <div class="zone"><div class="zone-dot drum-color"></div><div class="zone-label">右手腕 · 中区</div><div class="zone-sound">中鼓 Tom<em>④</em></div></div>
+          <div class="zone"><div class="zone-dot drum-color"></div><div class="zone-label">左手腕 · 低区</div><div class="zone-sound">低鼓 Floor Tom<em>⑤</em></div></div>
+          <div class="zone"><div class="zone-dot drum-color"></div><div class="zone-label">右手腕 · 低区</div><div class="zone-sound">踩镲 Hi-hat closed<em>⑥</em></div></div>
+          <div class="zone"><div class="zone-dot drum-color"></div><div class="zone-label">左脚踝 · 抬起</div><div class="zone-sound">底鼓 Kick<em>⑦</em></div></div>
+          <div class="zone"><div class="zone-dot drum-color"></div><div class="zone-label">右脚踝 · 抬起</div><div class="zone-sound">踩镲踏板 Hat Pedal<em>⑧</em></div></div>
+          <div style="margin-top:10px; font-size:11px; color:var(--mute);">* 坐标以髋关节为原点，以躯干长度为单位，保证跨体型一致性。</div>
+        </div>
+
+        <!-- 力度识别 -->
+        <div>
+          <div class="mini-card r" style="margin-bottom:16px;">
+            <h4>力度识别方案</h4>
+            <ul>
+              <li>速度来源：触发时刻（速度上升沿）的归一化手腕瞬时速度</li>
+              <li>分5个力度档：ppp / pp / mp / f / ff</li>
+              <li>每档对应独立采样层（真实鼓手轻击 vs 重击音色差异大）</li>
+              <li>力度 < ppp：不触发（防误碰）</li>
+              <li>超出 ff 范围：触发"过击"音效（真实感）</li>
+            </ul>
+          </div>
+          <div class="mini-card r">
+            <h4>防抖 & 冷却机制</h4>
+            <ul>
+              <li>单个击打点冷却：150ms（避免同一动作重复触发）</li>
+              <li>左右手相互独立冷却（可快速交替击打）</li>
+              <li>慢速移动（非击打）过滤：速度 &lt; onset_thresh 不响应</li>
+              <li>击打后反弹阶段速度忽略（手腕回弹不触发）</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- 偏差与音质 -->
+      <h3 style="margin-bottom:16px;">时间偏差 → 音质变化（打击乐）</h3>
+      <table class="dev-table r">
+        <thead><tr><th>时间偏差</th><th>等级</th><th>音频效果</th></tr></thead>
+        <tbody>
+          <tr><td>±30ms 以内</td><td><span class="tag-perfect">Perfect</span></td><td class="audio-fx"><strong>干净清脆的鼓点</strong>，瞬态完整，泛音自然衰减</td></tr>
+          <tr><td>±30～70ms</td><td><span class="tag-good">Good</span></td><td class="audio-fx"><strong>轻微的相位模糊</strong>，鼓点仍然清晰但略有绒毛感</td></tr>
+          <tr><td>±70～130ms</td><td><span class="tag-ok">OK</span></td><td class="audio-fx"><strong>明显的瞬态模糊</strong>，加入轻微 overdrive 染色，节奏感下降</td></tr>
+          <tr><td>±130～200ms</td><td><span class="tag-bad">Bad</span></td><td class="audio-fx"><strong>鼓声音调偏移 ±30音分</strong> + 明显失真，破坏节奏感</td></tr>
+          <tr><td>超过 200ms</td><td><span class="tag-miss">Miss</span></td><td class="audio-fx"><strong>无鼓声</strong>，替换为微弱的低频空洞噪音（"鼓面破了"的感觉）</td></tr>
+        </tbody>
+      </table>
+
+      <table class="dev-table r" style="margin-top:16px;">
+        <thead><tr><th>区域偏差</th><th>等级</th><th>音频效果</th></tr></thead>
+        <tbody>
+          <tr><td>正确区域内</td><td><span class="tag-perfect">正确</span></td><td class="audio-fx">对应乐器的标准音色</td></tr>
+          <tr><td>相邻区域边界</td><td><span class="tag-good">邻区</span></td><td class="audio-fx">两个音色按距离权重混合（如：军鼓 70% + 中鼓 30%）</td></tr>
+          <tr><td>明显错误区域</td><td><span class="tag-bad">错区</span></td><td class="audio-fx">错误乐器音色 + 音调下降八度 + 轻微失真</td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout blue" style="margin-top:20px;">
+        <strong>设计关键点：</strong>"邻区混合"而不是硬切换，让玩家不会因为在边界处一个不稳就突然听到完全错误的声音——这降低了心理压力，符合"好玩优先"原则。
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- KEYBOARD -->
+<div class="page" id="keyboard">
+  <div class="sec-eyebrow"><span>//</span> 03 乐器设计 · 键盘乐器</div>
+  <h2>旋律与音高</h2>
+
+  <div class="inst-section key open r">
+    <div class="inst-header" onclick="toggle(this)">
+      <div class="inst-num">02</div>
+      <div class="inst-info">
+        <div class="inst-name">键盘乐器</div>
+        <div class="inst-tagline">手脚位置 → 音高 · 离散区域映射 · 双手同时演奏 · 低音脚踏</div>
+      </div>
+      <div class="inst-expand">›</div>
+    </div>
+    <div class="inst-body">
+
+      <div class="callout blue">
+        <strong>核心设计原则：</strong>
+        不要求玩家记住音名，只需要感受"高/低/左/右"的空间位置。
+        默认使用<strong>五声音阶</strong>（5个音）——任何位置发出的音都和谐，弹错了也不刺耳。
+        高级模式（7音自然音阶 / 完整12音）在玩家熟悉后解锁。
+      </div>
+
+      <div class="two-col">
+        <div class="body-map r">
+          <div class="bm-title">▸ 音高空间映射（五声音阶模式）</div>
+          <div class="zone"><div class="zone-dot key-color"></div><div class="zone-label">右手 · 最高区</div><div class="zone-sound">do' (高八度)<em>Re5</em></div></div>
+          <div class="zone"><div class="zone-dot key-color"></div><div class="zone-label">右手 · 高区</div><div class="zone-sound">la<em>La4</em></div></div>
+          <div class="zone"><div class="zone-dot key-color"></div><div class="zone-label">右手 · 中高区</div><div class="zone-sound">sol<em>Sol4</em></div></div>
+          <div class="zone"><div class="zone-dot key-color"></div><div class="zone-label">右手 · 中区</div><div class="zone-sound">mi<em>Mi4</em></div></div>
+          <div class="zone"><div class="zone-dot key-color"></div><div class="zone-label">右手 · 中低区</div><div class="zone-sound">re<em>Re4</em></div></div>
+          <div class="zone"><div class="zone-dot key-color"></div><div class="zone-label">右手 · 低区</div><div class="zone-sound">do<em>Do4</em></div></div>
+          <div style="border-top:1px solid var(--border); padding-top:8px; margin-top:4px;"></div>
+          <div class="zone"><div class="zone-dot" style="background:var(--good)"></div><div class="zone-label">左手 · 任意高度</div><div class="zone-sound">高三度和声 (和右手差三度)</div></div>
+          <div class="zone"><div class="zone-dot" style="background:var(--warn)"></div><div class="zone-label">左脚 · 踩下</div><div class="zone-sound">低音 Bass（当前调性根音低八度）</div></div>
+          <div class="zone"><div class="zone-dot" style="background:var(--warn)"></div><div class="zone-label">右脚 · 踩下</div><div class="zone-sound">低音 Bass（当前调性五度低音）</div></div>
+        </div>
+
+        <div>
+          <div class="mini-card r" style="margin-bottom:16px;">
+            <h4>触发方式</h4>
+            <ul>
+              <li>到达目标区域后 <strong>快速下压</strong> 触发（速度 &gt; 阈值）</li>
+              <li>持续停留超过 150ms → 触发 legato（延音）模式</li>
+              <li>快速离开当前区域 → 音符 release</li>
+              <li>两手同时在各自区域内 → 可同时发出两个音</li>
+            </ul>
+          </div>
+          <div class="mini-card r" style="margin-bottom:16px;">
+            <h4>滞回区（Hysteresis）设计</h4>
+            <ul>
+              <li>每个音区的进入边界 ≠ 退出边界，相差 15% 躯干单位</li>
+              <li>手在边界处震荡时不会触发连续音符切换</li>
+              <li>必须明确移动到下一区域才切换，防止颤音效果</li>
+            </ul>
+          </div>
+          <div class="mini-card r">
+            <h4>音阶模式层级</h4>
+            <ul>
+              <li>新手默认：5音五声音阶（任意弹不出错音）</li>
+              <li>标准模式：7音自然大调 / 小调</li>
+              <li>进阶模式：完整12音半音阶（需解锁）</li>
+              <li>自定义：展览/创作模式自由设定调性</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <h3 style="margin-top:8px; margin-bottom:16px;">时间偏差 → 音质变化（键盘乐）</h3>
+      <table class="dev-table r">
+        <thead><tr><th>时间偏差</th><th>等级</th><th>音频效果</th></tr></thead>
+        <tbody>
+          <tr><td>±40ms 以内</td><td><span class="tag-perfect">Perfect</span></td><td class="audio-fx"><strong>纯净的钢琴/合成器音色</strong>，干净的起音和自然的延音</td></tr>
+          <tr><td>±40～90ms</td><td><span class="tag-good">Good</span></td><td class="audio-fx"><strong>轻微音调抖动</strong>（±5音分 vibrato），仍然和谐</td></tr>
+          <tr><td>±90～160ms</td><td><span class="tag-ok">OK</span></td><td class="audio-fx"><strong>起音延迟感明显</strong> + 轻微失调（±15音分），影响旋律线条流畅度</td></tr>
+          <tr><td>±160～250ms</td><td><span class="tag-bad">Bad</span></td><td class="audio-fx"><strong>音符"滑入"（portamento）</strong>，音调从偏离音滑向正确音，不稳定感强</td></tr>
+          <tr><td>超过 250ms</td><td><span class="tag-miss">Miss</span></td><td class="audio-fx">音符不发声 + 替换为非常短暂的不和谐泛音，旋律出现空洞</td></tr>
+        </tbody>
+      </table>
+
+      <table class="dev-table r" style="margin-top:16px;">
+        <thead><tr><th>音区偏差</th><th>等级</th><th>音频效果</th></tr></thead>
+        <tbody>
+          <tr><td>正确音区</td><td><span class="tag-perfect">正确</span></td><td class="audio-fx">目标音符，纯净音色</td></tr>
+          <tr><td>相邻音区（五声音阶内）</td><td><span class="tag-good">邻音</span></td><td class="audio-fx">五声音阶内的相邻音——<strong>依然和谐</strong>，只是旋律和预期略有差异</td></tr>
+          <tr><td>完全偏离（超2个音区）</td><td><span class="tag-bad">不和谐</span></td><td class="audio-fx">五声音阶内最近音 + 轻微失调，轻度不和谐感</td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout blue" style="margin-top:20px;">
+        <strong>五声音阶的容错价值：</strong>在五声音阶模式下，即使玩家打到了错误区域，声音依然属于和谐音阶内的某个音，不会产生强烈的不和谐感——这让新手可以"错得不难听"，而高手可以通过切换到完整音阶获得更大的挑战空间。
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- STRINGS -->
+<div class="page" id="strings">
+  <div class="sec-eyebrow"><span>//</span> 04 乐器设计 · 弦乐</div>
+  <h2>线条与律动</h2>
+
+  <div class="inst-section str open r">
+    <div class="inst-header" onclick="toggle(this)">
+      <div class="inst-num">03</div>
+      <div class="inst-info">
+        <div class="inst-name">弦乐器</div>
+        <div class="inst-tagline">右手 = 弓速 / 运弓方向 · 左手 = 音高区域 · 节奏 + 线条表现</div>
+      </div>
+      <div class="inst-expand">›</div>
+    </div>
+    <div class="inst-body">
+
+      <div class="callout str">
+        <strong>设计核心思路：</strong>
+        弦乐玩家不需要精确到每个音高，但需要把握两件事——
+        <strong>运弓的节奏和方向切换</strong>（右手），以及<strong>大致的音区</strong>（左手）。
+        这和真实的弦乐演奏逻辑高度吻合：好的弓法比音高更重要，音区到位比具体音名更重要。
+      </div>
+
+      <!-- 弓法图解 -->
+      <div class="bow-diagram r">
+        <div class="bow-hand">
+          <div class="bow-hand-title right">右手 · 运弓控制</div>
+          <div class="bow-zone">
+            <div class="bow-swatch" style="background:linear-gradient(90deg,#a78bfa,#60a5fa)"></div>
+            <div class="bow-zone-label">向右横移（快）</div>
+            <div class="bow-zone-desc">下弓 · 强劲有力 · 音量 f~ff</div>
+          </div>
+          <div class="bow-zone">
+            <div class="bow-swatch" style="background:linear-gradient(90deg,#7c3aed,#a78bfa)"></div>
+            <div class="bow-zone-label">向右横移（慢）</div>
+            <div class="bow-zone-desc">下弓 · 柔和绵长 · 音量 pp~mp</div>
+          </div>
+          <div class="bow-zone">
+            <div class="bow-swatch" style="background:linear-gradient(90deg,#60a5fa,#a78bfa)"></div>
+            <div class="bow-zone-label">向左横移（快）</div>
+            <div class="bow-zone-desc">上弓 · 有力推进 · 音量 f~ff</div>
+          </div>
+          <div class="bow-zone">
+            <div class="bow-swatch" style="background:linear-gradient(90deg,#4f46e5,#7c3aed)"></div>
+            <div class="bow-zone-label">向左横移（慢）</div>
+            <div class="bow-zone-desc">上弓 · 轻柔收弓 · 音量 pp~mp</div>
+          </div>
+          <div class="bow-zone">
+            <div class="bow-swatch" style="background:var(--mute)"></div>
+            <div class="bow-zone-label">静止 / 极慢</div>
+            <div class="bow-zone-desc">无声（换弓间隙）· 自然换弓呼吸感</div>
+          </div>
+          <div style="margin-top:12px; font-size:11px; color:var(--mute); line-height:1.7;">
+            速度 = |右手腕 x 轴速度| / 躯干宽度，归一化<br>
+            方向 = 速度向量 x 分量的正负<br>
+            换弓触发：方向翻转时有 40ms 自然静音间隙
+          </div>
+        </div>
+        <div class="bow-hand">
+          <div class="bow-hand-title left">左手 · 音区控制</div>
+          <div class="bow-zone">
+            <div class="bow-swatch" style="background:var(--key)"></div>
+            <div class="bow-zone-label">高位区（手举高）</div>
+            <div class="bow-zone-desc">高音区 · E5 附近 · 明亮纤细</div>
+          </div>
+          <div class="bow-zone">
+            <div class="bow-swatch" style="background:linear-gradient(180deg,var(--key),var(--str))"></div>
+            <div class="bow-zone-label">中高位区</div>
+            <div class="bow-zone-desc">中高音 · A4 附近 · 明亮饱满</div>
+          </div>
+          <div class="bow-zone">
+            <div class="bow-swatch" style="background:var(--str)"></div>
+            <div class="bow-zone-label">中位区</div>
+            <div class="bow-zone-desc">中音区 · D4 附近 · 温暖圆润</div>
+          </div>
+          <div class="bow-zone">
+            <div class="bow-swatch" style="background:linear-gradient(180deg,var(--str),#6d28d9)"></div>
+            <div class="bow-zone-label">中低位区</div>
+            <div class="bow-zone-desc">中低音 · G3 附近 · 厚重有深度</div>
+          </div>
+          <div class="bow-zone">
+            <div class="bow-swatch" style="background:#6d28d9"></div>
+            <div class="bow-zone-label">低位区（手放低）</div>
+            <div class="bow-zone-desc">低音区 · C3 附近 · 深沉低沉</div>
+          </div>
+          <div style="margin-top:12px; font-size:11px; color:var(--mute); line-height:1.7;">
+            左手 y 轴位置（相对髋部）→ 5个音区<br>
+            音区之间有滞回区，防止颤动<br>
+            同一音区内 = 系统自动匹配当前和声的最近音
+          </div>
+        </div>
+      </div>
+
+      <div class="two-col" style="margin-top:8px;">
+        <div>
+          <h3 style="margin-bottom:14px;">运弓偏差 → 音质变化</h3>
+          <table class="dev-table r">
+            <thead><tr><th>弓速偏差</th><th>音频效果</th></tr></thead>
+            <tbody>
+              <tr><td><span class="tag-perfect">完全匹配</span></td><td class="audio-fx"><strong>丰富饱满的弦乐音色</strong>，泛音自然</td></tr>
+              <tr><td><span class="tag-good">速度 ±20%</span></td><td class="audio-fx">轻微的音量动态变化，仍然悦耳</td></tr>
+              <tr><td><span class="tag-ok">速度 ±40%</span></td><td class="audio-fx">音色变"瘦"（太慢）或变"硬"（太快）</td></tr>
+              <tr><td><span class="tag-bad">速度 ±60%+</span></td><td class="audio-fx"><strong>弓毛摩擦噪音</strong>（真实弓法失误的沙哑感）</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <h3 style="margin-bottom:14px;">换弓时机偏差 → 音质变化</h3>
+          <table class="dev-table r">
+            <thead><tr><th>换弓时机偏差</th><th>音频效果</th></tr></thead>
+            <tbody>
+              <tr><td><span class="tag-perfect">±40ms 内</span></td><td class="audio-fx"><strong>自然换弓过渡</strong>，无缝衔接</td></tr>
+              <tr><td><span class="tag-good">±40～100ms</span></td><td class="audio-fx">轻微的断音感，但不破坏线条</td></tr>
+              <tr><td><span class="tag-ok">±100～180ms</span></td><td class="audio-fx">明显的弓段接缝感，动态不均匀</td></tr>
+              <tr><td><span class="tag-bad">±180ms+</span></td><td class="audio-fx"><strong>换弓噪音</strong>，弦乐线条断裂感</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="callout str" style="margin-top:20px;">
+        <strong>为什么弦乐不要求精确音高：</strong>
+        弦乐的左手只需要感受"高/低"的音区方向，具体的音高由系统在当前和声背景下自动锁定到最近的和声音。
+        这模拟了真实弦乐演奏中"音区大致正确，系统会帮你好听"的手感——
+        玩家感受到的是方向感和线条感，而不是精确按位。未来在即兴创作模式中，
+        左手可以获得更精确的音高控制权，供进阶玩家使用。
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ACTION SCRIPT -->
+<div class="page" id="script">
+  <div class="sec-eyebrow"><span>//</span> 05 动作脚本系统</div>
+  <h2>Motion Script<br>不是乐谱，是动作剧本</h2>
+
+  <p style="color:var(--dim); max-width:680px; margin-bottom:40px; font-size:15px; line-height:1.8;">
+    动作脚本定义的是：<strong style="color:var(--text)">哪个角色的哪个身体部位，在什么时间，移动到什么空间位置，以什么速度运动</strong>。
+    它是连接玩家动作和音乐输出的中间层，也是关卡设计师（或社区创作者）的核心创作工具。
+  </p>
+
+  <div class="script-block r">
+<span class="comment">// ── AIRBEAT Motion Script · 示例片段 ──────────────────────────────</span>
+<span class="comment">// 乐曲: 「夜空中最亮的星」前奏 · BPM: 92 · 调性: G大调五声音阶</span>
+<span class="comment">// 参与角色: [drum] [keys] [strings]</span>
+<span class="comment">// ─────────────────────────────────────────────────────────────────</span>
+
+<span class="time">t=0.000s</span> <span class="inst-d">[drum]</span>   <span class="param">zone</span>=<span class="value">"hi-hat-closed"</span>  <span class="param">velocity</span>=<span class="value">"mp"</span>  <span class="tolerance">window=±80ms</span>
+<span class="time">t=0.652s</span> <span class="inst-d">[drum]</span>   <span class="param">zone</span>=<span class="value">"hi-hat-closed"</span>  <span class="param">velocity</span>=<span class="value">"mp"</span>  <span class="tolerance">window=±80ms</span>
+<span class="time">t=1.304s</span> <span class="inst-d">[drum]</span>   <span class="param">zone</span>=<span class="value">"kick"</span>           <span class="param">velocity</span>=<span class="value">"f"</span>   <span class="tolerance">window=±60ms</span>
+<span class="time">t=1.304s</span> <span class="inst-k">[keys]</span>   <span class="param">pitch_zone</span>=<span class="value">"mid-high"</span>  <span class="param">hold</span>=<span class="value">"0.8s"</span>  <span class="tolerance">window=±100ms</span>
+
+<span class="time">t=1.956s</span> <span class="inst-d">[drum]</span>   <span class="param">zone</span>=<span class="value">"snare"</span>          <span class="param">velocity</span>=<span class="value">"f"</span>   <span class="tolerance">window=±60ms</span>
+<span class="time">t=1.956s</span> <span class="inst-s">[strings]</span> <span class="param">bow_dir</span>=<span class="value">"down"</span>   <span class="param">bow_speed</span>=<span class="value">"slow"</span>  <span class="param">left_zone</span>=<span class="value">"mid"</span>  <span class="tolerance">window=±120ms</span>
+
+<span class="time">t=2.608s</span> <span class="inst-k">[keys]</span>   <span class="param">pitch_zone</span>=<span class="value">"high"</span>      <span class="param">hold</span>=<span class="value">"0.5s"</span>  <span class="tolerance">window=±80ms</span>
+<span class="time">t=2.608s</span> <span class="inst-s">[strings]</span> <span class="param">bow_dir</span>=<span class="value">"up"</span>     <span class="param">bow_speed</span>=<span class="value">"medium"</span> <span class="param">left_zone</span>=<span class="value">"mid-high"</span> <span class="tolerance">window=±100ms</span>
+
+<span class="comment">// ... 每一小节依此展开</span>
+<span class="comment">// ─────────────────────────────────────────────────────────────────</span>
+  </div>
+
+  <div class="three-col">
+    <div class="mini-card r">
+      <h4>每条指令的字段</h4>
+      <ul>
+        <li><code style="color:var(--good)">t</code> — 绝对时间戳（秒）</li>
+        <li><code style="color:var(--good)">zone / pitch_zone / bow_dir</code> — 目标动作</li>
+        <li><code style="color:var(--good)">velocity / bow_speed</code> — 力度/速度要求</li>
+        <li><code style="color:var(--good)">hold</code> — 持续时长（键盘 / 弦乐持续音）</li>
+        <li><code style="color:var(--good)">window</code> — 容错时间窗口（±ms）</li>
+        <li><code style="color:var(--good)">left_zone</code> — 弦乐左手音区（可选）</li>
+      </ul>
+    </div>
+    <div class="mini-card r">
+      <h4>容错窗口设计原则</h4>
+      <ul>
+        <li>新手关卡：window ±120ms（宽松）</li>
+        <li>标准关卡：window ±80ms（均衡）</li>
+        <li>高难关卡：window ±50ms（紧张）</li>
+        <li>节奏快（BPM&gt;140）时窗口自动收窄</li>
+        <li>弦乐换弓窗口比打击乐宽 50%</li>
+        <li>连续动作间隔很短时窗口相互约束</li>
+      </ul>
+    </div>
+    <div class="mini-card r">
+      <h4>脚本的三个来源</h4>
+      <ul>
+        <li>官方制作：精心设计的关卡，保障体验</li>
+        <li>社区创作：玩家通过创作工坊上传</li>
+        <li>AI生成（未来）：给定音频自动生成动作脚本</li>
+        <li>即兴录制：在即兴模式玩完后保存为脚本供他人复现</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- QUALITY ENGINE -->
+<div class="page" id="quality">
+  <div class="sec-eyebrow"><span>//</span> 06 音乐质量引擎</div>
+  <h2>你的偏差，<br>就是音乐的杂质</h2>
+
+  <p style="color:var(--dim); max-width:680px; margin-bottom:36px; line-height:1.8;">
+    AIRBEAT 不给玩家看数字分数——至少在游戏过程中不看。
+    所有的偏差评估实时转化为音频调制参数，玩家通过<strong style="color:var(--text)">听觉</strong>感知自己的表现。
+    游戏结束后，才展示最终的整体音乐质量分（用"这段演奏有多好听"来表达）。
+  </p>
+
+  <div class="quality-bar-section r">
+    <h3 style="margin-bottom:20px;">实时音乐质量等级 · 音频变化对照</h3>
+    <div class="q-row">
+      <div class="q-label">90~100%</div>
+      <div class="q-bar-bg"><div class="q-bar q-perfect" style="width:100%">✦ 完美演奏</div></div>
+      <div class="q-desc" style="font-size:12px;color:var(--dim);">纯净音色，自然泛音，轻微光晕混响</div>
+    </div>
+    <div class="q-row">
+      <div class="q-label">70~90%</div>
+      <div class="q-bar-bg"><div class="q-bar q-good" style="width:85%">良好演奏</div></div>
+      <div class="q-desc" style="font-size:12px;color:var(--dim);">音色稍有模糊，整体依然悦耳</div>
+    </div>
+    <div class="q-row">
+      <div class="q-label">50~70%</div>
+      <div class="q-bar-bg"><div class="q-bar q-ok" style="width:65%">可以接受</div></div>
+      <div class="q-desc" style="font-size:12px;color:var(--dim);">轻微失真染色，个别音符错位感</div>
+    </div>
+    <div class="q-row">
+      <div class="q-label">30~50%</div>
+      <div class="q-bar-bg"><div class="q-bar q-bad" style="width:42%">明显问题</div></div>
+      <div class="q-desc" style="font-size:12px;color:var(--dim);">明显噪音混入，旋律感模糊</div>
+    </div>
+    <div class="q-row">
+      <div class="q-label">&lt;30%</div>
+      <div class="q-bar-bg"><div class="q-bar q-awful" style="width:22%">很难听</div></div>
+      <div class="q-desc" style="font-size:12px;color:var(--dim);">大量失真，结构性破坏，音乐崩塌</div>
+    </div>
+  </div>
+
+  <div class="two-col r">
+    <div class="mini-card">
+      <h4>质量分数如何计算</h4>
+      <ul>
+        <li>每条脚本指令独立计算偏差得分（0~1）</li>
+        <li>各乐器得分按权重合并：打击乐×0.4 / 键盘×0.35 / 弦乐×0.25</li>
+        <li>滑动窗口均值（过去 2s）= 实时质量分，驱动音频调制</li>
+        <li>全局累积平均 = 本关最终得分</li>
+        <li>质量分的变化有平滑缓动（τ=300ms），避免突变感</li>
+      </ul>
+    </div>
+    <div class="mini-card">
+      <h4>协作加成（Synergy Bonus）</h4>
+      <ul>
+        <li>全体玩家同一时刻均为 Good+ → 触发"共鸣加成"音效（短暂的金色光晕 + 特殊泛音）</li>
+        <li>连续 8 拍全员 Good+ → 乐曲进入"高光时刻"（混响增强，音色更华美）</li>
+        <li>一个玩家严重失误时，其他玩家可以通过超额发挥（Perfect）部分弥补整体质量</li>
+        <li>这让团队合作有了可感知的奖励，而不只是避免惩罚</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="callout green r" style="margin-top:20px;">
+    <strong>为什么不在游戏过程中显示分数：</strong>
+    如果屏幕上实时跳动着数字，玩家的注意力会被分数吸引，而不是音乐本身。
+    AIRBEAT 的核心体验应该是"沉浸在演奏中"——等曲子结束后，
+    回过头来看分数，那个数字应该是对刚才那段体验的一个总结，而不是全程的焦虑来源。
+  </div>
+</div>
+
+<!-- COLLAB -->
+<div class="page">
+  <div class="sec-eyebrow"><span>//</span> 07 协作合奏系统</div>
+  <h2>一个人演奏，<br>三个人才能完成</h2>
+
+  <div class="collab-grid">
+    <div class="collab-card r">
+      <h4>🎮 单人模式</h4>
+      <p>玩家同时控制三类乐器中的某一类，其余两类由 AI 演奏（难度可调）。
+      适合练习某一类乐器的手感，也是新手引导的场景。</p>
+    </div>
+    <div class="collab-card r">
+      <h4>👥 2～3人合奏</h4>
+      <p>每人负责一到两类乐器。音乐质量由所有人共同贡献。
+      有人掉线时 AI 接管该角色，不会让曲子停摆。</p>
+    </div>
+    <div class="collab-card r">
+      <h4>🌐 4人满员</h4>
+      <p>标准编制：1 打击乐 + 1 键盘 + 1 弦乐 + 1 自由声部（可选）。
+      音乐质量上限最高，协作难度最大，高光时刻最震撼。</p>
+    </div>
+    <div class="collab-card r">
+      <h4>🔴 观众模式</h4>
+      <p>第5+人可以以"观众"身份进入房间，实时看到所有人的骨骼演奏画面和音乐质量仪表。
+      可发实时反应（点赞/鼓励），不影响演奏。</p>
+    </div>
+    <div class="collab-card r">
+      <h4>⚖️ 责任与补偿机制</h4>
+      <p>单个玩家失误不会直接让整体崩溃，但其余玩家需要更努力演奏才能弥补。
+      这创造了自然的"互相拉一把"的团队心理，而不是互相指责。</p>
+    </div>
+    <div class="collab-card r">
+      <h4>🏅 结算与复盘</h4>
+      <p>曲子结束后展示：整体音乐质量分、每人贡献热力图（哪几拍发挥好）、最佳连击片段高光剪辑，以及可供分享的表演视频。</p>
+    </div>
+  </div>
+</div>
+
+<!-- FUTURE: IMPROV MODE -->
+<div class="page" id="future">
+  <div class="sec-eyebrow"><span>//</span> 08 未来模式</div>
+  <h2>即兴创作模式<br><span style="font-size:0.55em; color:var(--dim);">（无脚本 · 共同创造 · 分享社区）</span></h2>
+
+  <div class="future-card r">
+    <div class="tag-future">✦ 未来版本</div>
+    <div class="future-title">三类乐器，即兴演奏一首从未存在过的曲子</div>
+    <p style="color:var(--dim); max-width:700px; line-height:1.8; margin-bottom:32px;">
+      没有动作脚本，没有标准答案。三名玩家各自演奏自己的乐器，
+      系统实时分析所有人的演奏，自动对齐调性和和声（弦乐和键盘自动在同一调性内）。
+      演奏结束后，这段即兴被录制成一首完整作品，可以发布到社区。
+      其他用户可以"复现"这首曲子——系统将这次即兴转换为动作脚本，
+      让后人能够按照原始演奏者的动作路径来演绎同一首曲子。
+    </p>
+
+    <div class="two-col">
+      <div class="mini-card">
+        <h4>实时和声对齐系统</h4>
+        <ul>
+          <li>分析当前所有玩家发出的音符，实时推断当前和弦</li>
+          <li>弦乐左手音区 → 自动锁定到当前和弦的和声音</li>
+          <li>若和声冲突（不和谐），系统轻微调整其中一方（优先保护打击乐不变）</li>
+          <li>允许玩家主动"冲突"来制造张力，但系统会引导回解决</li>
+        </ul>
+      </div>
+      <div class="mini-card">
+        <h4>即兴 → 动作脚本 转换</h4>
+        <ul>
+          <li>录制演奏期间所有关键点的时间序列</li>
+          <li>后处理：识别有效动作事件 → 生成脚本指令</li>
+          <li>自动设置容错窗口（根据原始动作的稳定程度）</li>
+          <li>发布到社区后，任意玩家可选择"复现这首曲子"</li>
+          <li>原创者可看到复现次数和他人演奏质量统计</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="callout green" style="margin-top:24px; border-radius:10px;">
+      <strong>这是 AIRBEAT 最终的社区飞轮：</strong>
+      玩家即兴创作 → 转成脚本发布 → 社区复现 → 涌现出更多二次创作 →
+      优秀作品被官方收录为正式关卡 → 原创者获得署名与奖励。
+      音乐创作与游戏关卡的边界，在这里消失。
+    </div>
+  </div>
+</div>
+
+<footer>AIRBEAT · 核心玩法设计文档 GDD v2.0 · 三类乐器 · 动作脚本 · 音乐质量引擎</footer>
+
+<script>
+function toggle(header) {
+  const sec = header.parentElement;
+  sec.classList.toggle('open');
+}
+
+// Scroll reveal
+const obs = new IntersectionObserver(entries => {
+  entries.forEach((e, i) => {
+    if (e.isIntersecting) setTimeout(() => e.target.classList.add('v'), i * 55);
+  });
+}, { threshold: 0.08 });
+document.querySelectorAll('.r').forEach(el => obs.observe(el));
+
+// Animate quality bars on scroll
+const qObs = new IntersectionObserver(entries => {
+  entries.forEach(e => {
+    if (e.isIntersecting) {
+      e.target.querySelectorAll('.q-bar').forEach(b => {
+        const w = b.style.width;
+        b.style.width = '0%';
+        setTimeout(() => b.style.width = w, 300);
+      });
+      qObs.unobserve(e.target);
+    }
+  });
+}, { threshold: 0.3 });
+document.querySelectorAll('.quality-bar-section').forEach(el => qObs.observe(el));
+
+// Active nav
+const secs = document.querySelectorAll('[id]');
+const pills = document.querySelectorAll('.nav-pill');
+window.addEventListener('scroll', () => {
+  let cur = '';
+  secs.forEach(s => { if (scrollY >= s.offsetTop - 180) cur = s.id; });
+  pills.forEach(p => {
+    const href = p.getAttribute('href').slice(1);
+    p.style.opacity = href === cur ? '1' : '';
+    p.style.borderColor = href === cur ? '' : '';
+  });
+});
+</script>
+</body>
+</html>
