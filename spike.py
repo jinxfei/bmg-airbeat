@@ -21,7 +21,7 @@
 ╚══════════════════════════════════════════════════════════════════╝
 """
 
-import sys, os, argparse, time, queue, collections, threading, math
+import sys, os, argparse, time, queue, collections, threading, math, json
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Optional, List, Dict, Tuple, Deque
@@ -539,6 +539,7 @@ class LimbTrigger:
         self.cooldown_end       = 0.0
         self.triggered          = False
         self.peak_vel           = 0.0
+        self.peak_acc           = 0.0
         self.frame_ts           = 0.0
         self._smooth_vel        = 0.0
         self._smooth_retract    = 0.0
@@ -547,6 +548,8 @@ class LimbTrigger:
         self.last_fire_ts       = 0.0
         self._retract_ready     = False
         self._retract_enter_ts  = 0.0
+        self.features           = None
+        self.adaptive_system    = None
 
     def force_reset(self):
         self._unreliable_streak += 1
@@ -555,7 +558,7 @@ class LimbTrigger:
         else: self._hard_reset()
 
     def _hard_reset(self):
-        self.state = FSMState.IDLE; self.triggered = False; self.peak_vel = 0.0
+        self.state = FSMState.IDLE; self.triggered = False; self.peak_vel = 0.0; self.peak_acc = 0.0
         self._smooth_vel = 0.0; self._smooth_retract = 0.0; self._dir_streak = 0
         self._unreliable_streak = 0; self._retract_ready = False
 
@@ -574,6 +577,14 @@ class LimbTrigger:
         self._smooth_retract = alpha * retract_vel + (1-alpha) * self._smooth_retract
         sv = self._smooth_vel; rv = self._smooth_retract
 
+        # 计算加速度
+        acceleration = 0.0
+        if len(self.history) >= 2:
+            prev_ts, _, prev_sv = self.history[-1]
+            dt = ts_s - prev_ts
+            if dt > 0:
+                acceleration = (sv - prev_sv) / dt
+
         if strike_vel > 0: self._dir_streak = max(0, self._dir_streak) + 1
         else:              self._dir_streak = min(0, self._dir_streak) - 1
 
@@ -584,12 +595,16 @@ class LimbTrigger:
         eff_lo = p.onset_lo * close_mult
         eff_hi = p.onset_hi * close_mult
 
+        # 更新峰值加速度
+        if self.state in (FSMState.ARMED, FSMState.PREDICT):
+            self.peak_acc = max(self.peak_acc, abs(acceleration))
+
         # COOLDOWN
         if self.state == FSMState.COOLDOWN:
             if rv > p.onset_lo: self._retract_ready = True
             elapsed_ms = (ts_s - self.last_fire_ts) * 1000
             if self._retract_ready and elapsed_ms >= MIN_COOLDOWN_MS and sv > eff_hi and self._dir_streak >= 2:
-                return self._fire(ts_s)
+                return self._fire(ts_s, acceleration)
             if ts_s < self.cooldown_end: return None
             self.state = FSMState.RETRACT; self._retract_enter_ts = ts_s; return None
 
@@ -621,15 +636,15 @@ class LimbTrigger:
             if g_predict_mode and sv > 1e-4:
                 t_impact = self._predict_impact(norm_y, sv)
                 if t_impact is not None and t_impact <= p.system_lat_s * 1.2:
-                    return self._fire(ts_s)
-            if not g_predict_mode: return self._fire(ts_s)
+                    return self._fire(ts_s, acceleration)
+            if not g_predict_mode: return self._fire(ts_s, acceleration)
             if len(self.history) >= 2:
                 prev_vel = list(self.history)[-2][2]
                 if (not self.triggered and self.peak_vel >= eff_hi
                         and prev_vel > sv * 1.25 and sv < eff_hi * 0.6):
-                    return self._fire(ts_s)
+                    return self._fire(ts_s, acceleration)
             if not self.triggered and self.peak_vel >= eff_hi and sv < eff_lo * 0.2:
-                return self._fire(ts_s)
+                return self._fire(ts_s, acceleration)
             return None
 
         return None
@@ -653,13 +668,74 @@ class LimbTrigger:
             except Exception: pass
         return dist / vel if vel > 1e-4 else None
 
-    def _fire(self, ts_s: float) -> float:
+    def _validate_strike(self, acceleration: float, features=None) -> Tuple[bool, float]:
+        """验证是否是真正的打击"""
+        confidence = 1.0
+        
+        # 检查1：加速度必须足够大
+        if abs(acceleration) < 0.5:  # 可调整的阈值
+            confidence *= 0.6
+        
+        # 检查2：速度峰值必须明显
+        if self.peak_vel < g_params.onset_hi * 1.1:
+            confidence *= 0.7
+        
+        # 检查3：动作持续时间是否合理
+        if len(self.history) >= 3:
+            duration = self.history[-1][0] - self.history[0][0]
+            if duration < 0.05 or duration > 0.5:  # 太快或太慢都可能是误触
+                confidence *= 0.5
+        
+        # 检查4：峰值加速度是否足够
+        if self.peak_acc < 1.0:
+            confidence *= 0.7
+        
+        # 检查5：轨迹稳定性
+        if len(self.history) >= 4:
+            # 提取Y坐标轨迹
+            y_coords = [h[1] for h in self.history]
+            # 计算轨迹的标准差，标准差越小说明轨迹越稳定
+            y_std = np.std(y_coords)
+            if y_std > 0.1:  # 可调整的阈值
+                confidence *= 0.6
+            
+            # 检查轨迹是否有明显的方向性（向上或向下）
+            # 计算轨迹的斜率
+            ts = [h[0] for h in self.history]
+            if len(ts) >= 3:
+                slope = np.polyfit(ts, y_coords, 1)[0]
+                # 如果斜率太小，说明轨迹没有明显的方向
+                if abs(slope) < 0.5:
+                    confidence *= 0.7
+        
+        # 检查6：机器学习模型预测
+        if features and hasattr(self, 'adaptive_system') and self.adaptive_system.ml_system.is_trained:
+            prediction = self.adaptive_system.ml_system.predict(features)
+            if prediction:
+                pred, prob = prediction
+                if pred == 0:  # 模型认为是误触
+                    confidence *= 0.3
+                else:
+                    # 模型认为是打击，增加置信度
+                    confidence *= (0.8 + 0.2 * prob)
+        
+        return confidence > 0.5, confidence
+
+    def _fire(self, ts_s: float, acceleration: float, features=None) -> Optional[float]:
+        # 验证打击动作
+        if features is None:
+            features = self.features
+        is_valid, confidence = self._validate_strike(acceleration, features)
+        if not is_valid:
+            self._hard_reset()
+            return None
+        
         self.state = FSMState.COOLDOWN
         self.cooldown_end = ts_s + g_params.cooldown_ms / 1000.0
         self.triggered = True; self.last_fire_ts = ts_s
         self._smooth_vel = 0.0; self._smooth_retract = 0.0
         self._dir_streak = 0; self._retract_ready = False
-        return min(self.peak_vel / 0.16, 1.0)
+        return min(self.peak_vel / 0.16 * confidence, 1.0)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -678,6 +754,640 @@ class LatencyTracker:
         a = np.array(self._samples)
         return dict(min=float(a.min()), avg=float(a.mean()),
                     max=float(a.max()), p95=float(np.percentile(a,95)), n=len(a))
+
+
+# ════════════════════════════════════════════════════════════════════
+# §8.0  用户校准向导
+# ════════════════════════════════════════════════════════════════════
+
+class CalibrationWizard:
+    class Step(Enum):
+        WELCOME = auto()
+        POSTURE = auto()
+        STRIKE = auto()
+        FALSE_POSITIVE = auto()
+        CONFIRM = auto()
+        COMPLETE = auto()
+    
+    def __init__(self, pipeline):
+        self.pipeline = pipeline
+        self.current_step = self.Step.WELCOME
+        self.strikes = []
+        self.false_positives = []
+        self.calibration_data = {}
+    
+    def start(self):
+        """开始校准流程"""
+        print("\n🚀  开始校准向导")
+        print("===================")
+        self._run_step(self.current_step)
+    
+    def _run_step(self, step):
+        """运行校准步骤"""
+        if step == self.Step.WELCOME:
+            self._welcome_step()
+        elif step == self.Step.POSTURE:
+            self._posture_step()
+        elif step == self.Step.STRIKE:
+            self._strike_step()
+        elif step == self.Step.FALSE_POSITIVE:
+            self._false_positive_step()
+        elif step == self.Step.CONFIRM:
+            self._confirm_step()
+        elif step == self.Step.COMPLETE:
+            self._complete_step()
+    
+    def _welcome_step(self):
+        """欢迎步骤"""
+        print("\n欢迎使用 AIRBEAT 校准向导！")
+        print("这个向导将帮助你设置最佳的打击检测参数。")
+        print("\n校准流程包括：")
+        print("1. 身体姿势校准 - 确保你站在正确的位置")
+        print("2. 打击动作校准 - 学习你的打击特点")
+        print("3. 误触测试 - 学习区分正常动作和误触")
+        print("4. 参数确认 - 调整并确认最终参数")
+        
+        input("\n按 Enter 键开始校准...")
+        self.current_step = self.Step.POSTURE
+        self._run_step(self.current_step)
+    
+    def _posture_step(self):
+        """身体姿势校准"""
+        print("\n📐  身体姿势校准")
+        print("================")
+        print("请站在摄像头前，保持自然站立姿势：")
+        print("- 双脚分开与肩同宽")
+        print("- 手臂自然下垂")
+        print("- 面对摄像头")
+        print("- 确保整个身体都在画面中")
+        
+        input("\n准备就绪后按 Enter 键...")
+        
+        # 重新校准躯干长度
+        self.pipeline.normalizer.recalibrate()
+        print("\n✅  身体姿势校准完成！")
+        
+        input("\n按 Enter 键继续...")
+        self.current_step = self.Step.STRIKE
+        self._run_step(self.current_step)
+    
+    def _strike_step(self):
+        """打击动作校准"""
+        print("\n🥁  打击动作校准")
+        print("================")
+        print("请按照以下方式进行打击动作：")
+        print("1. 用左手腕做几次不同力度的打击动作")
+        print("2. 用右手腕做几次不同力度的打击动作")
+        print("3. 尝试不同高度的打击（高、中、低区）")
+        print("4. 每个区域至少做 3-5 次打击")
+        print("\n系统将记录你的打击动作特征...")
+        
+        input("\n准备就绪后按 Enter 键开始...")
+        
+        # 重置历史记录
+        self.strikes = []
+        
+        print("\n开始记录打击动作...")
+        print("按 'c' 键完成打击校准")
+        
+        # 临时修改键盘处理，捕获打击动作
+        original_handle_key = self.pipeline._handle_key
+        
+        def calibration_handle_key(key):
+            if key == ord('c'):
+                # 完成打击校准
+                print(f"\n✅  已记录 {len(self.strikes)} 次打击动作")
+                self.pipeline._handle_key = original_handle_key
+                self.current_step = self.Step.FALSE_POSITIVE
+                self._run_step(self.current_step)
+                return False
+            return original_handle_key(key)
+        
+        self.pipeline._handle_key = calibration_handle_key
+        
+        # 提示用户开始打击
+        print("\n请开始打击动作...")
+    
+    def _false_positive_step(self):
+        """误触测试"""
+        print("\n⚠️  误触测试")
+        print("============")
+        print("请做一些可能被误触的动作：")
+        print("1. 自然摆动手臂")
+        print("2. 轻微移动手腕")
+        print("3. 转身或弯腰")
+        print("4. 正常行走")
+        print("\n系统将学习区分这些动作和真正的打击...")
+        
+        input("\n准备就绪后按 Enter 键开始...")
+        
+        # 重置历史记录
+        self.false_positives = []
+        
+        print("\n开始记录可能的误触动作...")
+        print("按 'c' 键完成误触测试")
+        
+        # 临时修改键盘处理，捕获误触动作
+        original_handle_key = self.pipeline._handle_key
+        
+        def calibration_handle_key(key):
+            if key == ord('c'):
+                # 完成误触测试
+                print(f"\n✅  已记录 {len(self.false_positives)} 次可能的误触动作")
+                self.pipeline._handle_key = original_handle_key
+                self.current_step = self.Step.CONFIRM
+                self._run_step(self.current_step)
+                return False
+            return original_handle_key(key)
+        
+        self.pipeline._handle_key = calibration_handle_key
+        
+        # 提示用户开始做可能的误触动作
+        print("\n请开始做可能的误触动作...")
+    
+    def _confirm_step(self):
+        """参数确认"""
+        print("\n⚙️  参数确认")
+        print("============")
+        
+        # 使用收集的数据训练模型
+        if self.strikes and self.false_positives:
+            print("\n使用收集的数据训练模型...")
+            self.pipeline.adaptive_system.ml_system.train(self.strikes, self.false_positives)
+            self.pipeline.adaptive_system.ml_system.save()
+            print("\n✅  模型训练完成！")
+        
+        # 显示当前参数
+        print("\n当前参数：")
+        print(f"- onset_lo: {g_params.onset_lo:.3f}")
+        print(f"- onset_hi: {g_params.onset_hi:.3f}")
+        print(f"- cooldown_ms: {g_params.cooldown_ms:.0f}ms")
+        print(f"- surface_y: {g_params.surface_y:.2f}")
+        
+        # 询问用户是否需要调整参数
+        response = input("\n是否需要调整参数？ (y/n): ")
+        if response.lower() == 'y':
+            # 允许用户调整参数
+            print("\n请使用参数调整窗口调整参数，调整完成后按 Enter 键...")
+            input()
+        
+        self.current_step = self.Step.COMPLETE
+        self._run_step(self.current_step)
+    
+    def _complete_step(self):
+        """完成校准"""
+        print("\n🎉  校准完成")
+        print("============")
+        print("你的 AIRBEAT 系统已经校准完成！")
+        print("\n系统已经：")
+        print("1. 校准了你的身体姿势")
+        print("2. 学习了你的打击动作特点")
+        print("3. 学习了如何区分真正的打击和误触")
+        print("4. 调整了最佳参数设置")
+        
+        print("\n如果后续使用中发现误触或漏触，可以：")
+        print("- 按 'u' 键标记误触")
+        print("- 按 'c' 键重新校准身体姿势")
+        print("- 运行校准向导重新校准系统")
+        
+        input("\n按 Enter 键返回主程序...")
+    
+    def record_strike(self, features):
+        """记录打击动作"""
+        self.strikes.append(features)
+    
+    def record_false_positive(self, features):
+        """记录误触动作"""
+        self.false_positives.append(features)
+
+
+# ════════════════════════════════════════════════════════════════════
+# §8.1  传感器管理
+# ════════════════════════════════════════════════════════════════════
+
+class SensorManager:
+    def __init__(self):
+        self.available_sensors = []
+        self.sensor_data = {}
+        self._initialize_sensors()
+    
+    def _initialize_sensors(self):
+        """初始化可用的传感器"""
+        # 尝试初始化陀螺仪（如果可用）
+        try:
+            import board
+            import adafruit_lsm6ds
+            i2c = board.I2C()
+            self.imu = adafruit_lsm6ds.LSM6DS33(i2c)
+            self.available_sensors.append('gyroscope')
+            self.available_sensors.append('accelerometer')
+            print("  ✅  陀螺仪和加速度计初始化成功")
+        except Exception:
+            pass
+        
+        # 尝试初始化麦克风（用于声音反馈）
+        try:
+            import sounddevice as sd
+            self.microphone_available = True
+            self.available_sensors.append('microphone')
+            print("  ✅  麦克风初始化成功")
+        except Exception:
+            self.microphone_available = False
+    
+    def get_gyro_data(self):
+        """获取陀螺仪数据"""
+        if 'gyroscope' in self.available_sensors:
+            try:
+                return self.imu.gyro
+            except Exception:
+                pass
+        return None
+    
+    def get_accelerometer_data(self):
+        """获取加速度计数据"""
+        if 'accelerometer' in self.available_sensors:
+            try:
+                return self.imu.acceleration
+            except Exception:
+                pass
+        return None
+    
+    def get_microphone_data(self, duration=0.1):
+        """获取麦克风数据"""
+        if 'microphone' in self.available_sensors:
+            try:
+                import sounddevice as sd
+                import numpy as np
+                fs = 44100
+                data = sd.rec(int(duration * fs), samplerate=fs, channels=1, dtype=np.float32)
+                sd.wait()
+                return data.mean()
+            except Exception:
+                pass
+        return None
+    
+    def get_all_sensor_data(self):
+        """获取所有传感器数据"""
+        data = {}
+        data['gyro'] = self.get_gyro_data()
+        data['accelerometer'] = self.get_accelerometer_data()
+        data['microphone'] = self.get_microphone_data()
+        return data
+    
+    def has_sensors(self):
+        """检查是否有可用的传感器"""
+        return len(self.available_sensors) > 0
+
+
+# ════════════════════════════════════════════════════════════════════
+# §8.2  数据收集与分类器
+# ════════════════════════════════════════════════════════════════════
+
+class DataCollector:
+    def __init__(self, data_dir='data'):
+        self.data_dir = data_dir
+        os.makedirs(self.data_dir, exist_ok=True)
+        self.hit_data = []
+        self.false_positive_data = []
+    
+    def record_hit(self, features):
+        """记录成功的打击"""
+        self.hit_data.append(features)
+        # 每10条数据保存一次
+        if len(self.hit_data) >= 10:
+            self._save_data('hits.json', self.hit_data)
+            self.hit_data = []
+    
+    def record_false_positive(self, features):
+        """记录误触"""
+        self.false_positive_data.append(features)
+        # 每5条数据保存一次
+        if len(self.false_positive_data) >= 5:
+            self._save_data('false_positives.json', self.false_positive_data)
+            self.false_positive_data = []
+    
+    def _save_data(self, filename, data):
+        """保存数据到文件"""
+        filepath = os.path.join(self.data_dir, filename)
+        # 读取现有数据
+        existing_data = []
+        if os.path.exists(filepath):
+            try:
+                with open(filepath, 'r') as f:
+                    existing_data = json.load(f)
+            except Exception:
+                pass
+        # 合并数据
+        existing_data.extend(data)
+        # 保存数据
+        with open(filepath, 'w') as f:
+            json.dump(existing_data, f, indent=2)
+    
+    def get_all_data(self):
+        """获取所有数据"""
+        hits = []
+        fps = []
+        
+        # 读取打击数据
+        hit_file = os.path.join(self.data_dir, 'hits.json')
+        if os.path.exists(hit_file):
+            try:
+                with open(hit_file, 'r') as f:
+                    hits = json.load(f)
+            except Exception:
+                pass
+        
+        # 读取误触数据
+        fp_file = os.path.join(self.data_dir, 'false_positives.json')
+        if os.path.exists(fp_file):
+            try:
+                with open(fp_file, 'r') as f:
+                    fps = json.load(f)
+            except Exception:
+                pass
+        
+        return hits, fps
+
+
+class MLSystem:
+    def __init__(self):
+        self.model = None
+        self.scaler = None
+        self.feature_columns = []
+        self.is_trained = False
+        self.best_params = None
+    
+    def _extract_features(self, features):
+        """提取更丰富的特征"""
+        feature_dict = {}
+        
+        # 基本特征
+        feature_dict['velocity'] = features.get('velocity', 0)
+        feature_dict['acceleration'] = features.get('acceleration', 0)
+        
+        # 角度特征
+        feature_dict['ua_angle'] = features.get('ua_angle', 0)
+        feature_dict['ew_angle'] = features.get('ew_angle', 0)
+        
+        # 角度的正弦和余弦（捕获周期性）
+        feature_dict['ua_angle_sin'] = np.sin(np.radians(features.get('ua_angle', 0)))
+        feature_dict['ua_angle_cos'] = np.cos(np.radians(features.get('ua_angle', 0)))
+        feature_dict['ew_angle_sin'] = np.sin(np.radians(features.get('ew_angle', 0)))
+        feature_dict['ew_angle_cos'] = np.cos(np.radians(features.get('ew_angle', 0)))
+        
+        # 贴身特征
+        feature_dict['arm_is_close'] = 1 if features.get('arm_is_close', False) else 0
+        
+        # 交互特征
+        feature_dict['velocity_acceleration'] = feature_dict['velocity'] * feature_dict['acceleration']
+        feature_dict['velocity_ua_angle'] = feature_dict['velocity'] * feature_dict['ua_angle']
+        
+        # 区域特征（如果有）
+        zone = features.get('zone', '')
+        feature_dict['is_left'] = 1 if 'left' in zone else 0
+        feature_dict['is_right'] = 1 if 'right' in zone else 0
+        feature_dict['is_high'] = 1 if 'high' in zone else 0
+        feature_dict['is_mid'] = 1 if 'mid' in zone else 0
+        feature_dict['is_low'] = 1 if 'low' in zone else 0
+        
+        # 传感器数据特征
+        sensor_data = features.get('sensor_data', {})
+        
+        # 陀螺仪数据
+        gyro = sensor_data.get('gyro')
+        if gyro:
+            feature_dict['gyro_x'] = gyro[0]
+            feature_dict['gyro_y'] = gyro[1]
+            feature_dict['gyro_z'] = gyro[2]
+            feature_dict['gyro_magnitude'] = np.sqrt(gyro[0]**2 + gyro[1]**2 + gyro[2]**2)
+        else:
+            feature_dict['gyro_x'] = 0
+            feature_dict['gyro_y'] = 0
+            feature_dict['gyro_z'] = 0
+            feature_dict['gyro_magnitude'] = 0
+        
+        # 加速度计数据
+        accelerometer = sensor_data.get('accelerometer')
+        if accelerometer:
+            feature_dict['accel_x'] = accelerometer[0]
+            feature_dict['accel_y'] = accelerometer[1]
+            feature_dict['accel_z'] = accelerometer[2]
+            feature_dict['accel_magnitude'] = np.sqrt(accelerometer[0]**2 + accelerometer[1]**2 + accelerometer[2]**2)
+        else:
+            feature_dict['accel_x'] = 0
+            feature_dict['accel_y'] = 0
+            feature_dict['accel_z'] = 0
+            feature_dict['accel_magnitude'] = 0
+        
+        # 麦克风数据
+        microphone = sensor_data.get('microphone')
+        if microphone is not None:
+            feature_dict['microphone_level'] = abs(microphone)
+        else:
+            feature_dict['microphone_level'] = 0
+        
+        # 传感器交互特征
+        feature_dict['velocity_gyro'] = feature_dict['velocity'] * feature_dict['gyro_magnitude']
+        feature_dict['acceleration_accel'] = feature_dict['acceleration'] * feature_dict['accel_magnitude']
+        
+        return feature_dict
+    
+    def _build_feature_vector(self, features):
+        """构建特征向量"""
+        feature_dict = self._extract_features(features)
+        
+        # 确保特征列一致
+        if not self.feature_columns:
+            self.feature_columns = sorted(feature_dict.keys())
+        
+        return np.array([feature_dict.get(col, 0) for col in self.feature_columns])
+    
+    def train(self, hits, false_positives):
+        """训练机器学习模型"""
+        if len(hits) < 15 or len(false_positives) < 8:
+            print("  ⚠  数据不足，无法训练完整的机器学习模型")
+            return False
+        
+        # 构建训练数据
+        X = []
+        y = []
+        
+        # 添加打击数据
+        for hit in hits:
+            X.append(self._build_feature_vector(hit))
+            y.append(1)  # 1表示打击
+        
+        # 添加误触数据
+        for fp in false_positives:
+            X.append(self._build_feature_vector(fp))
+            y.append(0)  # 0表示误触
+        
+        # 转换为numpy数组
+        X = np.array(X)
+        y = np.array(y)
+        
+        # 数据标准化
+        from sklearn.preprocessing import StandardScaler
+        self.scaler = StandardScaler()
+        X_scaled = self.scaler.fit_transform(X)
+        
+        # 模型选择和超参数优化
+        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.model_selection import GridSearchCV, cross_val_score
+        
+        # 定义参数网格
+        param_grid = {
+            'n_estimators': [100, 200, 300],
+            'max_depth': [None, 10, 20, 30],
+            'min_samples_split': [2, 5, 10],
+            'min_samples_leaf': [1, 2, 4]
+        }
+        
+        # 网格搜索
+        grid_search = GridSearchCV(
+            RandomForestClassifier(random_state=42),
+            param_grid,
+            cv=5,
+            scoring='f1',
+            n_jobs=-1
+        )
+        
+        grid_search.fit(X_scaled, y)
+        self.model = grid_search.best_estimator_
+        self.best_params = grid_search.best_params_
+        
+        # 交叉验证
+        cv_scores = cross_val_score(self.model, X_scaled, y, cv=5, scoring='f1')
+        
+        self.is_trained = True
+        print(f"  ✅  机器学习模型训练完成")
+        print(f"  📊  最佳参数: {self.best_params}")
+        print(f"  📊  交叉验证F1得分: {cv_scores.mean():.4f} ± {cv_scores.std():.4f}")
+        print(f"  📊  使用了 {len(hits)} 个打击样本和 {len(false_positives)} 个误触样本")
+        
+        return True
+    
+    def predict(self, features):
+        """预测是否是打击"""
+        if not self.is_trained:
+            return None
+        
+        # 构建特征向量
+        X = self._build_feature_vector(features)
+        X = X.reshape(1, -1)
+        
+        # 数据标准化
+        if self.scaler:
+            X_scaled = self.scaler.transform(X)
+        else:
+            X_scaled = X
+        
+        # 预测
+        prediction = self.model.predict(X_scaled)[0]
+        # 获取预测概率
+        probability = self.model.predict_proba(X_scaled)[0][1]  # 打击的概率
+        
+        return prediction, probability
+    
+    def get_feature_importance(self):
+        """获取特征重要性"""
+        if not self.is_trained or not hasattr(self.model, 'feature_importances_'):
+            return None
+        
+        importances = self.model.feature_importances_
+        feature_importance = dict(zip(self.feature_columns, importances))
+        
+        # 按重要性排序
+        sorted_importance = sorted(feature_importance.items(), key=lambda x: x[1], reverse=True)
+        
+        print("  📈  特征重要性:")
+        for feature, importance in sorted_importance[:10]:
+            print(f"    {feature}: {importance:.4f}")
+        
+        return sorted_importance
+    
+    def save(self, filepath='ml_model.pkl'):
+        """保存模型"""
+        if not self.is_trained:
+            return False
+        
+        import pickle
+        with open(filepath, 'wb') as f:
+            pickle.dump((self.model, self.scaler, self.feature_columns, self.best_params), f)
+        return True
+    
+    def load(self, filepath='ml_model.pkl'):
+        """加载模型"""
+        if not os.path.exists(filepath):
+            return False
+        
+        import pickle
+        try:
+            with open(filepath, 'rb') as f:
+                self.model, self.scaler, self.feature_columns, self.best_params = pickle.load(f)
+            self.is_trained = True
+            print("  ✅  机器学习模型加载成功")
+            return True
+        except Exception:
+            return False
+
+
+class AdaptiveThresholdSystem:
+    def __init__(self):
+        self.hit_history = []  # 成功的打击记录
+        self.false_positive_history = []  # 误触记录
+        self.max_history = 100  # 最大历史记录数
+        self.data_collector = DataCollector()
+        self.ml_system = MLSystem()
+        # 尝试加载已有的机器学习模型
+        self.ml_system.load()
+    
+    def record_hit(self, features):
+        """记录成功的打击"""
+        self.hit_history.append(features)
+        if len(self.hit_history) > self.max_history:
+            self.hit_history.pop(0)
+        # 记录到数据收集器
+        self.data_collector.record_hit(features)
+    
+    def record_false_positive(self, features):
+        """记录误触"""
+        self.false_positive_history.append(features)
+        if len(self.false_positive_history) > self.max_history // 2:
+            self.false_positive_history.pop(0)
+        # 记录到数据收集器
+        self.data_collector.record_false_positive(features)
+    
+    def get_adaptive_thresholds(self):
+        """获取自适应的阈值"""
+        if len(self.hit_history) < 10:
+            return None  # 数据不足，使用默认值
+        
+        # 基于历史数据计算合适的阈值
+        hit_velocities = [h.get('velocity', 0) for h in self.hit_history]
+        mean_vel = np.mean(hit_velocities)
+        std_vel = np.std(hit_velocities)
+        
+        # 计算误触的平均速度（如果有）
+        if self.false_positive_history:
+            fp_velocities = [fp.get('velocity', 0) for fp in self.false_positive_history]
+            mean_fp_vel = np.mean(fp_velocities)
+            # 调整阈值，确保误触的速度低于阈值
+            onset_lo = max(mean_vel - std_vel, mean_fp_vel * 1.2)
+        else:
+            onset_lo = mean_vel - std_vel
+        
+        onset_hi = mean_vel + 0.5 * std_vel
+        
+        return {
+            'onset_lo': max(0.01, onset_lo),
+            'onset_hi': max(onset_lo + 0.005, onset_hi)
+        }
+    
+    def reset(self):
+        """重置历史记录"""
+        self.hit_history.clear()
+        self.false_positive_history.clear()
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -1054,12 +1764,18 @@ class SpikePipeline:
         self.normalizer = CoordNormalizer()
         self.lat_track  = LatencyTracker()
         self.analyzer   = ArmPostureAnalyzer()
+        self.adaptive_system = AdaptiveThresholdSystem()
+        self.sensor_manager = SensorManager()
+        self.calibration_wizard = CalibrationWizard(self)
 
         # 手腕触发器
         self.triggers: Dict[str, LimbTrigger] = {
             'left_wrist':  LimbTrigger('left_wrist',  'down'),
             'right_wrist': LimbTrigger('right_wrist', 'down'),
         }
+        # 设置adaptive_system
+        for trigger in self.triggers.values():
+            trigger.adaptive_system = self.adaptive_system
         # 跺脚检测器
         self.stomp_fsms: Dict[str, FootStompFSM] = {
             'left_ankle':  FootStompFSM('left_ankle'),
@@ -1217,6 +1933,20 @@ class SpikePipeline:
             )
             self.fsm_states[limb_id] = trigger.state
 
+            # 获取传感器数据
+            sensor_data = self.sensor_manager.get_all_sensor_data()
+            
+            # 更新触发器的特征
+            trigger.features = dict(
+                zone=zone_id,
+                velocity=trigger.peak_vel,
+                acceleration=trigger.peak_acc,
+                ua_angle=ua_angle,
+                ew_angle=afu,
+                arm_is_close=arm_is_close,
+                sensor_data=sensor_data
+            )
+
             if triggered_vel is not None:
                 det_lag_ms = (fd.ts_s - frame_read_ts) * 1000
                 self.lat_track.record(det_lag_ms)
@@ -1224,6 +1954,37 @@ class SpikePipeline:
                 self.audio.play(sample_id, triggered_vel)
                 self.flash_zones[zone_id]  = 1.0
                 self.flash_states[limb_id] = 1.0
+
+                # 记录打击特征用于自适应阈值系统
+                hit_features = dict(
+                    zone=zone_id,
+                    velocity=triggered_vel,
+                    acceleration=trigger.peak_acc,
+                    det_ms=det_lag_ms,
+                    ua_angle=ua_angle,
+                    ew_angle=afu,
+                    arm_is_close=arm_is_close,
+                    sensor_data=sensor_data,
+                    ts=time.perf_counter()
+                )
+                self.adaptive_system.record_hit(hit_features)
+                
+                # 记录到校准向导
+                self.calibration_wizard.record_strike(hit_features)
+                
+                # 尝试训练机器学习模型（如果数据足够）
+                if len(self.adaptive_system.hit_history) >= 15 and len(self.adaptive_system.false_positive_history) >= 8:
+                    hits, fps = self.adaptive_system.data_collector.get_all_data()
+                    self.adaptive_system.ml_system.train(hits, fps)
+                    self.adaptive_system.ml_system.save()
+                    # 显示特征重要性
+                    self.adaptive_system.ml_system.get_feature_importance()
+                
+                # 更新阈值（如果有足够的数据）
+                thresholds = self.adaptive_system.get_adaptive_thresholds()
+                if thresholds:
+                    g_params.onset_lo = thresholds['onset_lo']
+                    g_params.onset_hi = thresholds['onset_hi']
 
                 hit = dict(zone=zone_id, vel=triggered_vel, det_ms=det_lag_ms, ts=time.perf_counter())
                 self.hit_log.append(hit)
@@ -1277,6 +2038,28 @@ class SpikePipeline:
         elif key == ord(' '):
             self.paused = not self.paused
             print(f"  ↩  {'暂停' if self.paused else '继续'}")
+        elif key == ord('u'):
+            # 撤销上次触发（标记为误触）
+            if self.hit_log:
+                last_hit = self.hit_log.pop()
+                # 记录误触特征用于自适应阈值系统
+                fp_features = dict(
+                    zone=last_hit['zone'],
+                    velocity=last_hit['vel'],
+                    ts=time.perf_counter()
+                )
+                self.adaptive_system.record_false_positive(fp_features)
+                # 记录到校准向导
+                self.calibration_wizard.record_false_positive(fp_features)
+                # 更新阈值
+                thresholds = self.adaptive_system.get_adaptive_thresholds()
+                if thresholds:
+                    g_params.onset_lo = thresholds['onset_lo']
+                    g_params.onset_hi = thresholds['onset_hi']
+                print(f"  ↩  上次触发已标记为误触: {last_hit['zone']}")
+        elif key == ord('k'):
+            # 启动校准向导
+            self.calibration_wizard.start()
         elif key in KEY_TO_SAMPLE:
             self.audio.play(KEY_TO_SAMPLE[key], 0.75)
         return True
