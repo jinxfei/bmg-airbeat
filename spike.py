@@ -539,6 +539,7 @@ class LimbTrigger:
         self.cooldown_end       = 0.0
         self.triggered          = False
         self.peak_vel           = 0.0
+        self.peak_acceleration  = 0.0
         self.frame_ts           = 0.0
         self._smooth_vel        = 0.0
         self._smooth_retract    = 0.0
@@ -556,6 +557,7 @@ class LimbTrigger:
 
     def _hard_reset(self):
         self.state = FSMState.IDLE; self.triggered = False; self.peak_vel = 0.0
+        self.peak_acceleration = 0.0
         self._smooth_vel = 0.0; self._smooth_retract = 0.0; self._dir_streak = 0
         self._unreliable_streak = 0; self._retract_ready = False
 
@@ -573,6 +575,15 @@ class LimbTrigger:
         self._smooth_vel     = alpha * strike_vel  + (1-alpha) * self._smooth_vel
         self._smooth_retract = alpha * retract_vel + (1-alpha) * self._smooth_retract
         sv = self._smooth_vel; rv = self._smooth_retract
+
+        # 计算加速度
+        acceleration = 0.0
+        if len(self.history) >= 2:
+            prev_ts, _, prev_vel = self.history[-1]
+            dt = ts_s - prev_ts
+            if dt > 0:
+                acceleration = (sv - prev_vel) / dt
+        self.peak_acceleration = max(self.peak_acceleration, abs(acceleration))
 
         if strike_vel > 0: self._dir_streak = max(0, self._dir_streak) + 1
         else:              self._dir_streak = min(0, self._dir_streak) - 1
@@ -653,13 +664,87 @@ class LimbTrigger:
             except Exception: pass
         return dist / vel if vel > 1e-4 else None
 
-    def _fire(self, ts_s: float) -> float:
+    def _validate_strike(self) -> Tuple[bool, float]:
+        """验证是否是真正的打击动作
+        返回: (是否有效, 置信度)
+        """
+        confidence = 1.0
+        
+        # 检查1: 加速度必须足够大
+        if self.peak_acceleration < 5.0:
+            confidence *= 0.5
+        
+        # 检查2: 速度峰值必须明显
+        if self.peak_vel < g_params.onset_hi * 1.2:
+            confidence *= 0.6
+        
+        # 检查3: 动作持续时间是否合理
+        if len(self.history) >= 3:
+            duration = self.history[-1][0] - self.history[0][0]
+            if duration < 0.06 or duration > 0.4:
+                confidence *= 0.6
+        
+        # 检查4: 速度曲线是否符合打击模式（先加速后减速）
+        if len(self.history) >= 4:
+            velocities = [h[2] for h in self.history]
+            mid_idx = len(velocities) // 2
+            # 允许一些小的波动
+            rising = all(velocities[i] <= velocities[i+1] * 1.1 for i in range(mid_idx))
+            falling = all(velocities[i] >= velocities[i+1] * 1.1 for i in range(mid_idx, len(velocities)-1))
+            if not (rising and falling):
+                confidence *= 0.6
+        
+        # 检查5: 轨迹的空间一致性
+        if len(self.history) >= 4:
+            positions = [h[1] for h in self.history]
+            if self.trigger_dir == 'down':
+                # 必须有明显的向下移动
+                total_movement = abs(positions[0] - positions[-1])
+                if total_movement < 0.2:
+                    confidence *= 0.5
+            else:
+                total_movement = abs(positions[-1] - positions[0])
+                if total_movement < 0.2:
+                    confidence *= 0.5
+        
+        # 检查6: 轨迹的平滑度
+        if len(self.history) >= 5:
+            positions = [h[1] for h in self.history]
+            smoothness = 0
+            for i in range(1, len(positions)-1):
+                d1 = abs(positions[i] - positions[i-1])
+                d2 = abs(positions[i+1] - positions[i])
+                if d1 > 0 and d2 > 0:
+                    ratio = min(d1/d2, d2/d1)
+                    smoothness += ratio
+            avg_smoothness = smoothness / (len(positions) - 2) if len(positions) > 2 else 0
+            if avg_smoothness < 0.5:
+                confidence *= 0.6
+        
+        # 检查7: 速度峰值位置（应该在动作的前半部分）
+        if len(self.history) >= 4:
+            velocities = [h[2] for h in self.history]
+            peak_idx = velocities.index(max(velocities))
+            if peak_idx > len(velocities) * 0.7:
+                confidence *= 0.6
+        
+        return confidence > 0.55, confidence
+
+    def _fire(self, ts_s: float) -> Optional[float]:
+        # 验证打击动作
+        is_valid, confidence = self._validate_strike()
+        if not is_valid:
+            self._hard_reset()
+            return None
+        
         self.state = FSMState.COOLDOWN
         self.cooldown_end = ts_s + g_params.cooldown_ms / 1000.0
         self.triggered = True; self.last_fire_ts = ts_s
         self._smooth_vel = 0.0; self._smooth_retract = 0.0
         self._dir_streak = 0; self._retract_ready = False
-        return min(self.peak_vel / 0.16, 1.0)
+        # 根据置信度调整触发速度
+        trigger_vel = min(self.peak_vel / 0.16, 1.0) * confidence
+        return trigger_vel
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -678,6 +763,62 @@ class LatencyTracker:
         a = np.array(self._samples)
         return dict(min=float(a.min()), avg=float(a.mean()),
                     max=float(a.max()), p95=float(np.percentile(a,95)), n=len(a))
+
+
+# ════════════════════════════════════════════════════════════════════
+# §8.1  自适应阈值系统
+# ════════════════════════════════════════════════════════════════════
+
+class AdaptiveThresholdSystem:
+    def __init__(self):
+        self.hit_history = []
+        self.false_positive_history = []
+        self.learning_rate = 0.1  # 学习率
+    
+    def record_hit(self, features):
+        """记录成功的打击"""
+        self.hit_history.append(features)
+        if len(self.hit_history) > 100:
+            self.hit_history.pop(0)
+    
+    def record_false_positive(self, features):
+        """记录误触"""
+        self.false_positive_history.append(features)
+        if len(self.false_positive_history) > 50:
+            self.false_positive_history.pop(0)
+    
+    def get_adaptive_thresholds(self):
+        """获取自适应的阈值"""
+        if len(self.hit_history) < 10:
+            return None  # 数据不足，使用默认值
+        
+        # 基于历史数据计算合适的阈值
+        hit_velocities = [h['vel'] for h in self.hit_history]
+        mean_vel = np.mean(hit_velocities)
+        std_vel = np.std(hit_velocities)
+        
+        # 计算误触的速度特征
+        false_pos_velocities = [h['vel'] for h in self.false_positive_history if 'vel' in h]
+        min_false_vel = min(false_pos_velocities) if false_pos_velocities else mean_vel * 0.8
+        
+        # 调整阈值，避免误触
+        onset_lo = max(0.01, min(mean_vel - std_vel * 0.5, min_false_vel * 0.8))
+        onset_hi = max(onset_lo + 0.005, mean_vel + std_vel * 0.5)
+        
+        return {
+            'onset_lo': onset_lo,
+            'onset_hi': onset_hi
+        }
+    
+    def update_global_thresholds(self):
+        """更新全局阈值"""
+        thresholds = self.get_adaptive_thresholds()
+        if thresholds:
+            global g_params
+            # 平滑更新阈值
+            g_params.onset_lo = g_params.onset_lo * (1 - self.learning_rate) + thresholds['onset_lo'] * self.learning_rate
+            g_params.onset_hi = g_params.onset_hi * (1 - self.learning_rate) + thresholds['onset_hi'] * self.learning_rate
+            print(f"  ↩  自适应阈值更新: onset_lo={g_params.onset_lo:.3f}, onset_hi={g_params.onset_hi:.3f}")
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -1079,6 +1220,10 @@ class SpikePipeline:
         self.vel_hist_r: Deque[float] = collections.deque(maxlen=HISTORY_N)
         self.fps_deque:  Deque[float] = collections.deque(maxlen=30)
         self.paused = False
+        # 自适应阈值系统
+        self.adaptive_system = AdaptiveThresholdSystem()
+        # 误触历史记录
+        self.false_positive_history = []
 
     def run(self):
         self.audio.start()
@@ -1225,9 +1370,16 @@ class SpikePipeline:
                 self.flash_zones[zone_id]  = 1.0
                 self.flash_states[limb_id] = 1.0
 
-                hit = dict(zone=zone_id, vel=triggered_vel, det_ms=det_lag_ms, ts=time.perf_counter())
+                hit = dict(zone=zone_id, vel=triggered_vel, det_ms=det_lag_ms, ts=time.perf_counter(),
+                          arm_angle=ua_angle, elbow_wrist_angle=afu, close=arm_is_close)
                 self.hit_log.append(hit)
                 if len(self.hit_log) > 200: self.hit_log = self.hit_log[-100:]
+                
+                # 记录到自适应系统
+                self.adaptive_system.record_hit(hit)
+                # 每10次打击尝试更新阈值
+                if len(self.adaptive_system.hit_history) % 10 == 0:
+                    self.adaptive_system.update_global_thresholds()
 
                 zone_lbl = ZONE_DEFS[zone_id]['label']
                 close_str = ' [贴身]' if arm_is_close else ''
@@ -1277,6 +1429,18 @@ class SpikePipeline:
         elif key == ord(' '):
             self.paused = not self.paused
             print(f"  ↩  {'暂停' if self.paused else '继续'}")
+        elif key == ord('u'):
+            # 撤销上次触发（标记为误触）
+            if self.hit_log:
+                last_hit = self.hit_log.pop()
+                self.false_positive_history.append(last_hit)
+                if len(self.false_positive_history) > 100:
+                    self.false_positive_history.pop(0)
+                # 记录到自适应系统
+                self.adaptive_system.record_false_positive(last_hit)
+                # 尝试更新阈值
+                self.adaptive_system.update_global_thresholds()
+                print("  ↩  上次触发已标记为误触")
         elif key in KEY_TO_SAMPLE:
             self.audio.play(KEY_TO_SAMPLE[key], 0.75)
         return True
