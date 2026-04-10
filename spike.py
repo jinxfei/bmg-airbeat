@@ -21,7 +21,7 @@
 ╚══════════════════════════════════════════════════════════════════╝
 """
 
-import sys, os, argparse, time, queue, collections, threading, math
+import sys, os, argparse, time, queue, collections, threading, math, json
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Optional, List, Dict, Tuple, Deque
@@ -539,9 +539,11 @@ class LimbTrigger:
         self.cooldown_end       = 0.0
         self.triggered          = False
         self.peak_vel           = 0.0
+        self.peak_acceleration  = 0.0
         self.frame_ts           = 0.0
         self._smooth_vel        = 0.0
         self._smooth_retract    = 0.0
+        self._smooth_acc        = 0.0
         self._dir_streak        = 0
         self._unreliable_streak = 0
         self.last_fire_ts       = 0.0
@@ -556,7 +558,9 @@ class LimbTrigger:
 
     def _hard_reset(self):
         self.state = FSMState.IDLE; self.triggered = False; self.peak_vel = 0.0
-        self._smooth_vel = 0.0; self._smooth_retract = 0.0; self._dir_streak = 0
+        self.peak_acceleration = 0.0
+        self._smooth_vel = 0.0; self._smooth_retract = 0.0; self._smooth_acc = 0.0
+        self._dir_streak = 0
         self._unreliable_streak = 0; self._retract_ready = False
 
     def update(self, ts_s: float, frame_ts: float, norm_y: float,
@@ -574,6 +578,15 @@ class LimbTrigger:
         self._smooth_retract = alpha * retract_vel + (1-alpha) * self._smooth_retract
         sv = self._smooth_vel; rv = self._smooth_retract
 
+        # 计算加速度
+        acceleration = 0.0
+        if len(self.history) >= 1:
+            prev_ts, _, prev_sv = self.history[-1]
+            dt = ts_s - prev_ts
+            if dt > 1e-6:
+                acceleration = (sv - prev_sv) / dt
+        self._smooth_acc = alpha * abs(acceleration) + (1-alpha) * self._smooth_acc
+
         if strike_vel > 0: self._dir_streak = max(0, self._dir_streak) + 1
         else:              self._dir_streak = min(0, self._dir_streak) - 1
 
@@ -589,7 +602,9 @@ class LimbTrigger:
             if rv > p.onset_lo: self._retract_ready = True
             elapsed_ms = (ts_s - self.last_fire_ts) * 1000
             if self._retract_ready and elapsed_ms >= MIN_COOLDOWN_MS and sv > eff_hi and self._dir_streak >= 2:
-                return self._fire(ts_s)
+                # 验证是否是有效打击
+                if self._validate_strike(sv, self._smooth_acc):
+                    return self._fire(ts_s)
             if ts_s < self.cooldown_end: return None
             self.state = FSMState.RETRACT; self._retract_enter_ts = ts_s; return None
 
@@ -603,12 +618,17 @@ class LimbTrigger:
 
         # IDLE → ARMED
         if self.state == FSMState.IDLE:
-            if sv > eff_lo: self.state = FSMState.ARMED; self.frame_ts = frame_ts
+            if sv > eff_lo: 
+                self.state = FSMState.ARMED; 
+                self.frame_ts = frame_ts
+                self.peak_vel = sv
+                self.peak_acceleration = self._smooth_acc
             return None
 
         # ARMED
         if self.state == FSMState.ARMED:
             self.peak_vel = max(self.peak_vel, sv)
+            self.peak_acceleration = max(self.peak_acceleration, self._smooth_acc)
             if self._dir_streak <= -JITTER_RESET_N: self._hard_reset(); return None
             if sv > eff_hi and self._dir_streak >= self.DIR_CONFIRM_N:
                 self.state = FSMState.PREDICT; self.frame_ts = frame_ts
@@ -618,21 +638,100 @@ class LimbTrigger:
         # PREDICT
         if self.state == FSMState.PREDICT:
             self.peak_vel = max(self.peak_vel, sv)
+            self.peak_acceleration = max(self.peak_acceleration, self._smooth_acc)
             if g_predict_mode and sv > 1e-4:
                 t_impact = self._predict_impact(norm_y, sv)
                 if t_impact is not None and t_impact <= p.system_lat_s * 1.2:
+                    if self._validate_strike(sv, self._smooth_acc):
+                        return self._fire(ts_s)
+            if not g_predict_mode:
+                if self._validate_strike(sv, self._smooth_acc):
                     return self._fire(ts_s)
-            if not g_predict_mode: return self._fire(ts_s)
             if len(self.history) >= 2:
                 prev_vel = list(self.history)[-2][2]
                 if (not self.triggered and self.peak_vel >= eff_hi
                         and prev_vel > sv * 1.25 and sv < eff_hi * 0.6):
-                    return self._fire(ts_s)
+                    if self._validate_strike(sv, self._smooth_acc):
+                        return self._fire(ts_s)
             if not self.triggered and self.peak_vel >= eff_hi and sv < eff_lo * 0.2:
-                return self._fire(ts_s)
+                if self._validate_strike(sv, self._smooth_acc):
+                    return self._fire(ts_s)
             return None
 
         return None
+
+    def _validate_strike(self, velocity: float, acceleration: float) -> bool:
+        """
+        验证是否是有效的打击动作
+        """
+        # 检查1: 加速度必须足够大
+        if acceleration < 0.5:  # 可调整的阈值
+            return False
+        
+        # 检查2: 速度峰值必须明显
+        if self.peak_vel < g_params.onset_hi * 1.1:
+            return False
+        
+        # 检查3: 动作持续时间是否合理
+        if len(self.history) >= 3:
+            duration = self.history[-1][0] - self.history[0][0]
+            if duration < 0.05 or duration > 0.5:  # 太快或太慢都可能是误触
+                return False
+        
+        # 检查4: 与上次触发的时间间隔
+        time_since_last = time.perf_counter() - self.last_fire_ts
+        if time_since_last < 0.1:  # 100ms 内不太可能有两次真正的打击
+            return False
+        
+        # 检查5: 轨迹稳定性
+        if not self._check_trajectory_stability():
+            return False
+        
+        # 检查6: 打击模式
+        if not self._check_strike_pattern():
+            return False
+        
+        return True
+
+    def _check_trajectory_stability(self) -> bool:
+        """
+        检查轨迹稳定性，避免无规则的抖动
+        """
+        if len(self.history) < 4:
+            return True  # 数据不足，默认通过
+        
+        # 计算轨迹的标准差
+        positions = [h[1] for h in self.history]
+        pos_std = np.std(positions)
+        
+        # 标准差太大表示轨迹不稳定
+        if pos_std > 0.1:  # 可调整的阈值
+            return False
+        
+        return True
+
+    def _check_strike_pattern(self) -> bool:
+        """
+        检查是否符合典型的打击模式
+        打击动作通常有: 加速 -> 峰值 -> 减速 的模式
+        """
+        if len(self.history) < 5:
+            return True  # 数据不足，默认通过
+        
+        velocities = [h[2] for h in self.history]
+        
+        # 找到速度峰值的位置
+        peak_idx = np.argmax(velocities)
+        
+        # 峰值应该在动作的中间部分
+        if peak_idx < 1 or peak_idx >= len(velocities) - 1:
+            return False
+        
+        # 峰值前应该是加速，峰值后应该是减速
+        ascending = all(velocities[i] <= velocities[i+1] for i in range(peak_idx))
+        descending = all(velocities[i] >= velocities[i+1] for i in range(peak_idx, len(velocities)-1))
+        
+        return ascending and descending
 
     def _predict_impact(self, norm_y: float, vel: float) -> Optional[float]:
         p = g_params
@@ -678,6 +777,338 @@ class LatencyTracker:
         a = np.array(self._samples)
         return dict(min=float(a.min()), avg=float(a.mean()),
                     max=float(a.max()), p95=float(np.percentile(a,95)), n=len(a))
+
+
+# ════════════════════════════════════════════════════════════════════
+# §8.1  自适应阈值系统
+# ════════════════════════════════════════════════════════════════════
+
+class AdaptiveThresholdSystem:
+    def __init__(self):
+        self.hit_history = []          # 成功的打击记录
+        self.false_positive_history = []  # 误触记录
+        self.max_history = 100         # 最大历史记录数
+    
+    def record_hit(self, features):
+        """
+        记录成功的打击
+        features: 包含速度、加速度等特征的字典
+        """
+        self.hit_history.append(features)
+        if len(self.hit_history) > self.max_history:
+            self.hit_history.pop(0)
+    
+    def record_false_positive(self, features):
+        """
+        记录误触
+        """
+        self.false_positive_history.append(features)
+        if len(self.false_positive_history) > self.max_history // 2:
+            self.false_positive_history.pop(0)
+    
+    def get_adaptive_thresholds(self, limb_id=None):
+        """
+        获取自适应的阈值
+        """
+        if len(self.hit_history) < 10:
+            return None  # 数据不足，使用默认值
+        
+        # 基于历史数据计算合适的阈值
+        hit_velocities = [h['velocity'] for h in self.hit_history]
+        hit_accelerations = [h.get('acceleration', 0) for h in self.hit_history]
+        
+        mean_vel = np.mean(hit_velocities)
+        std_vel = np.std(hit_velocities)
+        mean_acc = np.mean(hit_accelerations)
+        
+        # 计算阈值
+        onset_lo = max(0.01, mean_vel - std_vel * 0.5)
+        onset_hi = mean_vel + std_vel * 0.5
+        
+        # 如果有误触记录，调整阈值
+        if self.false_positive_history:
+            fp_velocities = [h['velocity'] for h in self.false_positive_history]
+            fp_accelerations = [h.get('acceleration', 0) for h in self.false_positive_history]
+            
+            if fp_velocities:
+                max_fp_vel = max(fp_velocities)
+                onset_lo = max(onset_lo, max_fp_vel * 1.1)  # 确保阈值高于误触的最大速度
+            
+            if fp_accelerations:
+                max_fp_acc = max(fp_accelerations)
+                # 可以在这里添加加速度阈值的调整
+        
+        return {
+            'onset_lo': onset_lo,
+            'onset_hi': onset_hi
+        }
+    
+    def reset(self):
+        """
+        重置历史记录
+        """
+        self.hit_history.clear()
+        self.false_positive_history.clear()
+
+
+# ════════════════════════════════════════════════════════════════════
+# §8.2  用户数据收集系统
+# ════════════════════════════════════════════════════════════════════
+
+class DataCollector:
+    def __init__(self, data_dir='data'):
+        self.data_dir = data_dir
+        os.makedirs(self.data_dir, exist_ok=True)
+        self.data = []
+        self.session_id = f"session_{int(time.time())}"
+    
+    def record_sample(self, features, label):
+        """
+        记录一个样本
+        features: 特征字典
+        label: 标签，1表示有效打击，0表示误触
+        """
+        sample = {
+            'timestamp': time.time(),
+            'features': features,
+            'label': label
+        }
+        self.data.append(sample)
+    
+    def export_data(self):
+        """
+        导出数据到JSON文件
+        """
+        if not self.data:
+            return None
+        
+        filename = f"{self.session_id}.json"
+        filepath = os.path.join(self.data_dir, filename)
+        
+        with open(filepath, 'w', encoding='utf-8') as f:
+            json.dump(self.data, f, ensure_ascii=False, indent=2)
+        
+        print(f"  💾 数据已导出到: {filepath}")
+        return filepath
+    
+    def get_statistics(self):
+        """
+        获取数据统计信息
+        """
+        if not self.data:
+            return {}
+        
+        total = len(self.data)
+        hits = sum(1 for s in self.data if s['label'] == 1)
+        false_positives = sum(1 for s in self.data if s['label'] == 0)
+        
+        return {
+            'total_samples': total,
+            'hits': hits,
+            'false_positives': false_positives,
+            'hit_ratio': hits / total if total > 0 else 0
+        }
+    
+    def reset(self):
+        """
+        重置数据
+        """
+        self.data.clear()
+        self.session_id = f"session_{int(time.time())}"
+
+
+# ════════════════════════════════════════════════════════════════════
+# §8.3  简单分类器
+# ════════════════════════════════════════════════════════════════════
+
+class StrikeClassifier:
+    def __init__(self):
+        self.model = None
+        self.scaler = None
+        self.trained = False
+        self.best_model = None
+        self.best_score = 0.0
+        try:
+            from sklearn.linear_model import LogisticRegression
+            from sklearn.preprocessing import StandardScaler
+            from sklearn.model_selection import train_test_split, cross_val_score, GridSearchCV
+            from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
+            from sklearn.svm import SVC
+            from sklearn.ensemble import RandomForestClassifier
+            from sklearn.neighbors import KNeighborsClassifier
+            self.available = True
+            self.LogisticRegression = LogisticRegression
+            self.StandardScaler = StandardScaler
+            self.train_test_split = train_test_split
+            self.cross_val_score = cross_val_score
+            self.GridSearchCV = GridSearchCV
+            self.accuracy_score = accuracy_score
+            self.classification_report = classification_report
+            self.confusion_matrix = confusion_matrix
+            self.f1_score = f1_score
+            self.SVC = SVC
+            self.RandomForestClassifier = RandomForestClassifier
+            self.KNeighborsClassifier = KNeighborsClassifier
+        except ImportError:
+            self.available = False
+            print("⚠  scikit-learn 未安装，分类器功能不可用")
+
+
+# ════════════════════════════════════════════════════════════════════
+# §8.4  用户校准向导
+# ════════════════════════════════════════════════════════════════════
+
+class CalibrationWizard:
+    def __init__(self):
+        self.stage = 0
+        self.stages = [
+            "准备阶段: 请站在摄像头前，保持身体放松",
+            "阶段1: 请用左手进行5次有力的打击动作",
+            "阶段2: 请用右手进行5次有力的打击动作",
+            "阶段3: 请用左脚进行3次跺脚动作",
+            "阶段4: 请用右脚进行3次跺脚动作",
+            "阶段5: 请进行一些日常动作，如挥手、走路等，测试误触情况",
+            "校准完成!"
+        ]
+        self.current_stage = 0
+        self.stage_data = {}
+        self.calibration_params = {}
+    
+    def start_calibration(self):
+        """
+        开始校准过程
+        """
+        self.stage = 0
+        self.stage_data.clear()
+        self.calibration_params.clear()
+        print("\n🎯 开始校准向导")
+        print("=" * 50)
+        print(self.stages[self.stage])
+        print("按空格键继续...")
+        return self.stages[self.stage]
+    
+    def next_stage(self):
+        """
+        进入下一个校准阶段
+        """
+        self.stage += 1
+        if self.stage >= len(self.stages):
+            self.calculate_params()
+            return "校准完成!"
+        
+        print(f"\n🎯 {self.stages[self.stage]}")
+        print("按空格键继续...")
+        return self.stages[self.stage]
+    
+    def record_data(self, stage, data):
+        """
+        记录校准数据
+        """
+        if stage not in self.stage_data:
+            self.stage_data[stage] = []
+        self.stage_data[stage].append(data)
+    
+    def calculate_params(self):
+        """
+        根据校准数据计算参数
+        """
+        print("\n📊 分析校准数据...")
+        
+        # 分析左手打击数据
+        if 1 in self.stage_data:
+            left_data = self.stage_data[1]
+            left_velocities = [d['velocity'] for d in left_data]
+            left_accelerations = [d['acceleration'] for d in left_data]
+            
+            if left_velocities:
+                avg_left_vel = np.mean(left_velocities)
+                std_left_vel = np.std(left_velocities)
+                avg_left_acc = np.mean(left_accelerations)
+                
+                print(f"左手打击 - 平均速度: {avg_left_vel:.3f}, 平均加速度: {avg_left_acc:.3f}")
+        
+        # 分析右手打击数据
+        if 2 in self.stage_data:
+            right_data = self.stage_data[2]
+            right_velocities = [d['velocity'] for d in right_data]
+            right_accelerations = [d['acceleration'] for d in right_data]
+            
+            if right_velocities:
+                avg_right_vel = np.mean(right_velocities)
+                std_right_vel = np.std(right_velocities)
+                avg_right_acc = np.mean(right_accelerations)
+                
+                print(f"右手打击 - 平均速度: {avg_right_vel:.3f}, 平均加速度: {avg_right_acc:.3f}")
+        
+        # 分析跺脚数据
+        if 3 in self.stage_data or 4 in self.stage_data:
+            stomp_data = []
+            if 3 in self.stage_data:
+                stomp_data.extend(self.stage_data[3])
+            if 4 in self.stage_data:
+                stomp_data.extend(self.stage_data[4])
+            
+            if stomp_data:
+                stomp_velocities = [d['velocity'] for d in stomp_data]
+                avg_stomp_vel = np.mean(stomp_velocities)
+                print(f"跺脚 - 平均速度: {avg_stomp_vel:.3f}")
+        
+        # 分析误触数据
+        if 5 in self.stage_data:
+            false_positive_data = self.stage_data[5]
+            if false_positive_data:
+                fp_velocities = [d['velocity'] for d in false_positive_data]
+                max_fp_vel = max(fp_velocities) if fp_velocities else 0
+                print(f"误触 - 最大速度: {max_fp_vel:.3f}")
+        
+        # 计算推荐参数
+        self.calibration_params = {
+            'onset_lo': 0.055,  # 默认值
+            'onset_hi': 0.120,  # 默认值
+            'cooldown_ms': 250.0,  # 默认值
+            'stomp_lift_vel': 0.10,  # 默认值
+            'stomp_down_vel': 0.12,  # 默认值
+        }
+        
+        # 根据数据调整参数
+        if 1 in self.stage_data or 2 in self.stage_data:
+            all_velocities = []
+            if 1 in self.stage_data:
+                all_velocities.extend([d['velocity'] for d in self.stage_data[1]])
+            if 2 in self.stage_data:
+                all_velocities.extend([d['velocity'] for d in self.stage_data[2]])
+            
+            if all_velocities:
+                avg_vel = np.mean(all_velocities)
+                std_vel = np.std(all_velocities)
+                self.calibration_params['onset_lo'] = max(0.01, avg_vel - std_vel * 0.7)
+                self.calibration_params['onset_hi'] = avg_vel - std_vel * 0.3
+        
+        if 5 in self.stage_data:
+            false_positive_data = self.stage_data[5]
+            if false_positive_data:
+                fp_velocities = [d['velocity'] for d in false_positive_data]
+                max_fp_vel = max(fp_velocities) if fp_velocities else 0
+                self.calibration_params['onset_lo'] = max(self.calibration_params['onset_lo'], max_fp_vel * 1.1)
+        
+        print("\n📋 推荐参数:")
+        for key, value in self.calibration_params.items():
+            print(f"  {key}: {value:.3f}")
+        
+        print("\n🎯 校准完成! 这些参数已应用到系统中。")
+        
+        # 应用参数
+        g_params.onset_lo = self.calibration_params['onset_lo']
+        g_params.onset_hi = self.calibration_params['onset_hi']
+        g_params.cooldown_ms = self.calibration_params['cooldown_ms']
+        g_posture.stomp_lift_vel = self.calibration_params['stomp_lift_vel']
+        g_posture.stomp_down_vel = self.calibration_params['stomp_down_vel']
+    
+    def is_complete(self):
+        """
+        检查校准是否完成
+        """
+        return self.stage >= len(self.stages) - 1
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -1035,7 +1466,7 @@ def draw_panel(panel, lat_tracker, hit_log, vel_hist_l, vel_hist_r,
     # ── 操作说明 ──
     cv2.line(panel,(8,ph-52),(pw-8,ph-52),C['border'],1)
     for i,s_ in enumerate(['Q退出  R重置  C校准  P切换预判',
-                            'Space暂停  1-6测试鼓声']):
+                            'Space暂停  U撤销误触  E导出数据  T训练分类器  W校准向导  1-6测试鼓声']):
         txt(s_, 8, ph-38+i*14, 0.72, C['dim'])
 
     panel[:] = np.array(_pil)[:,:,::-1]
@@ -1054,6 +1485,10 @@ class SpikePipeline:
         self.normalizer = CoordNormalizer()
         self.lat_track  = LatencyTracker()
         self.analyzer   = ArmPostureAnalyzer()
+        self.adaptive_system = AdaptiveThresholdSystem()  # 自适应阈值系统
+        self.data_collector = DataCollector()  # 用户数据收集系统
+        self.classifier = StrikeClassifier()  # 打击分类器
+        self.calibration_wizard = CalibrationWizard()  # 用户校准向导
 
         # 手腕触发器
         self.triggers: Dict[str, LimbTrigger] = {
@@ -1079,6 +1514,11 @@ class SpikePipeline:
         self.vel_hist_r: Deque[float] = collections.deque(maxlen=HISTORY_N)
         self.fps_deque:  Deque[float] = collections.deque(maxlen=30)
         self.paused = False
+        self.last_threshold_update = 0.0  # 上次更新阈值的时间
+        self.is_calibrating = False  # 是否正在校准
+        
+        # 尝试加载已训练的模型
+        self.classifier.load_model()
 
     def run(self):
         self.audio.start()
@@ -1219,15 +1659,62 @@ class SpikePipeline:
 
             if triggered_vel is not None:
                 det_lag_ms = (fd.ts_s - frame_read_ts) * 1000
-                self.lat_track.record(det_lag_ms)
-                sample_id = ZONE_DEFS[zone_id]['sample']
-                self.audio.play(sample_id, triggered_vel)
-                self.flash_zones[zone_id]  = 1.0
-                self.flash_states[limb_id] = 1.0
+                
+                # 记录到自适应系统和数据收集器
+                trigger = self.triggers[limb_id]
+                features = {
+                    'velocity': triggered_vel,
+                    'acceleration': trigger.peak_acceleration,
+                    'zone': zone_id,
+                    'arm_is_close': arm_is_close,
+                    'ua_angle': ua_angle,
+                    'ew_angle': afu,
+                    'ts': time.perf_counter(),
+                    'det_lag_ms': det_lag_ms
+                }
+                
+                # 校准模式下记录数据
+                if self.is_calibrating:
+                    # 根据当前校准阶段记录数据
+                    current_stage = self.calibration_wizard.stage
+                    if current_stage == 1 and 'left' in zone_id:
+                        # 阶段1: 左手打击
+                        self.calibration_wizard.record_data(1, features)
+                        print(f"  🎯 记录左手打击数据: {len(self.calibration_wizard.stage_data.get(1, []))}/5")
+                    elif current_stage == 2 and 'right' in zone_id:
+                        # 阶段2: 右手打击
+                        self.calibration_wizard.record_data(2, features)
+                        print(f"  🎯 记录右手打击数据: {len(self.calibration_wizard.stage_data.get(2, []))}/5")
+                else:
+                    # 正常模式
+                    # 使用分类器进行预测
+                    is_valid, confidence = self.classifier.predict(features)
+                    if not is_valid:
+                        print(f"  🤖 分类器拒绝触发: 置信度={confidence:.2f}")
+                        return
+                    
+                    # 分类器通过，播放声音
+                    self.lat_track.record(det_lag_ms)
+                    sample_id = ZONE_DEFS[zone_id]['sample']
+                    self.audio.play(sample_id, triggered_vel)
+                    self.flash_zones[zone_id]  = 1.0
+                    self.flash_states[limb_id] = 1.0
+                    
+                    self.adaptive_system.record_hit(features)
+                    self.data_collector.record_sample(features, 1)  # 1表示有效打击
 
-                hit = dict(zone=zone_id, vel=triggered_vel, det_ms=det_lag_ms, ts=time.perf_counter())
+                hit = dict(zone=zone_id, vel=triggered_vel, det_ms=det_lag_ms, ts=time.perf_counter(), features=features)
                 self.hit_log.append(hit)
                 if len(self.hit_log) > 200: self.hit_log = self.hit_log[-100:]
+
+                # 定期更新自适应阈值（每5秒）
+                current_time = time.perf_counter()
+                if current_time - self.last_threshold_update > 5.0:
+                    thresholds = self.adaptive_system.get_adaptive_thresholds()
+                    if thresholds:
+                        g_params.onset_lo = thresholds['onset_lo']
+                        g_params.onset_hi = thresholds['onset_hi']
+                        self.last_threshold_update = current_time
 
                 zone_lbl = ZONE_DEFS[zone_id]['label']
                 close_str = ' [贴身]' if arm_is_close else ''
@@ -1255,9 +1742,34 @@ class SpikePipeline:
                 self.current_zones[limb_id] = zone_id
 
             if triggered_vel is not None:
-                self.audio.play('kick', triggered_vel)
-                self.flash_zones[zone_id]  = 1.0
-                self.flash_states[limb_id] = 1.0
+                # 校准模式下记录数据
+                if self.is_calibrating:
+                    # 根据当前校准阶段记录数据
+                    current_stage = self.calibration_wizard.stage
+                    if current_stage == 3 and 'left' in zone_id:
+                        # 阶段3: 左脚跺脚
+                        features = {
+                            'velocity': triggered_vel,
+                            'zone': zone_id,
+                            'ts': time.perf_counter()
+                        }
+                        self.calibration_wizard.record_data(3, features)
+                        print(f"  🎯 记录左脚跺脚数据: {len(self.calibration_wizard.stage_data.get(3, []))}/3")
+                    elif current_stage == 4 and 'right' in zone_id:
+                        # 阶段4: 右脚跺脚
+                        features = {
+                            'velocity': triggered_vel,
+                            'zone': zone_id,
+                            'ts': time.perf_counter()
+                        }
+                        self.calibration_wizard.record_data(4, features)
+                        print(f"  🎯 记录右脚跺脚数据: {len(self.calibration_wizard.stage_data.get(4, []))}/3")
+                else:
+                    # 正常模式
+                    self.audio.play('kick', triggered_vel)
+                    self.flash_zones[zone_id]  = 1.0
+                    self.flash_states[limb_id] = 1.0
+                
                 hit = dict(zone=zone_id, vel=triggered_vel, det_ms=0.0, ts=time.perf_counter())
                 self.hit_log.append(hit)
                 print(f"  👟 {ZONE_DEFS[zone_id]['label']:<10} vel={triggered_vel:.2f}")
@@ -1275,8 +1787,40 @@ class SpikePipeline:
             g_predict_mode = not g_predict_mode
             print(f"  ↩  预判模式: {'开启' if g_predict_mode else '关闭'}")
         elif key == ord(' '):
-            self.paused = not self.paused
-            print(f"  ↩  {'暂停' if self.paused else '继续'}")
+            if self.is_calibrating:
+                # 校准向导中，进入下一个阶段
+                next_stage = self.calibration_wizard.next_stage()
+                if self.calibration_wizard.is_complete():
+                    self.is_calibrating = False
+            else:
+                # 正常模式，暂停/继续
+                self.paused = not self.paused
+                print(f"  ↩  {'暂停' if self.paused else '继续'}")
+        elif key == ord('u'):
+            # 撤销上次触发（标记为误触）
+            if self.hit_log:
+                last_hit = self.hit_log.pop()
+                # 记录到自适应系统和数据收集器
+                if 'features' in last_hit:
+                    self.adaptive_system.record_false_positive(last_hit['features'])
+                    self.data_collector.record_sample(last_hit['features'], 0)  # 0表示误触
+                print(f"  ↩  上次触发已标记为误触: {last_hit['zone']}")
+        elif key == ord('e'):
+            # 导出数据
+            stats = self.data_collector.get_statistics()
+            print(f"  📊 数据统计: 总样本={stats.get('total_samples', 0)}, 有效打击={stats.get('hits', 0)}, 误触={stats.get('false_positives', 0)}")
+            self.data_collector.export_data()
+        elif key == ord('t'):
+            # 训练分类器
+            print("  🤖 开始训练分类器...")
+            success = self.classifier.train(self.data_collector.data)
+            if success:
+                self.classifier.save_model()
+        elif key == ord('w'):
+            # 启动校准向导
+            print("  🎯 启动校准向导...")
+            self.is_calibrating = True
+            self.calibration_wizard.start_calibration()
         elif key in KEY_TO_SAMPLE:
             self.audio.play(KEY_TO_SAMPLE[key], 0.75)
         return True
